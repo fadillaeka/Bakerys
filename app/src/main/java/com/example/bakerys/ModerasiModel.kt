@@ -20,7 +20,11 @@ data class KontenModerasi(
     @SerialName("user_id")
     val userId: String? = null,
     @SerialName("created_at")
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    val ownerUsername: String? = null,
+    val ownerNamaLengkap: String? = null,
+    val ownerEmail: String? = null,
+    val ownerRole: String? = null
 )
 
 @Serializable

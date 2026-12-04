@@ -38,6 +38,7 @@ class TimerDialog : DialogFragment() {
     private var targetResepId: Long = 11L
     private var countDownTimer: CountDownTimer? = null
     private var isTimerRunning = false
+    private var isUpdatingFieldsProgrammatically = false
 
     // Default 5 menit (bisa diubah bebas oleh user)
     private var startTimeInMillis: Long = 5 * 60 * 1000L
@@ -86,15 +87,26 @@ class TimerDialog : DialogFragment() {
 
         targetResepId = arguments?.getLong(ARG_RESEP_ID) ?: 11L
 
+        setInputFields(5, 0)
         updateCountDownText()
 
         // Sinkronisasi status timer aktif dari Supabase jika ada
         viewLifecycleOwner.lifecycleScope.launch {
             val savedTimer = BakeryStorageManager.ambilStatusTimerDariSupabase(targetResepId, requireContext())
-            if (savedTimer != null && savedTimer.sisa_detik > 0 && !isTimerRunning) {
-                startTimeInMillis = savedTimer.durasi_awal_menit * 60 * 1000L
-                timeLeftInMillis = savedTimer.sisa_detik * 1000L
-                updateCountDownText()
+            if (savedTimer != null && !isTimerRunning) {
+                if (savedTimer.sisa_detik > 0 && savedTimer.status != "stopped" && savedTimer.status != "finished") {
+                    startTimeInMillis = savedTimer.durasi_awal_menit * 60 * 1000L
+                    timeLeftInMillis = savedTimer.sisa_detik * 1000L
+                    val mins = savedTimer.sisa_detik / 60L
+                    val secs = savedTimer.sisa_detik % 60L
+                    setInputFields(mins, secs)
+                    updateCountDownText()
+                } else if (savedTimer.status == "stopped" && savedTimer.sisa_detik == 0) {
+                    startTimeInMillis = 0L
+                    timeLeftInMillis = 0L
+                    setInputFields(0, 0)
+                    updateCountDownText()
+                }
             }
         }
 
@@ -109,15 +121,12 @@ class TimerDialog : DialogFragment() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                if (!isTimerRunning) {
-                    val m = etMinutes.text.toString().toLongOrNull() ?: 0L
-                    val sec = etSeconds.text.toString().toLongOrNull() ?: 0L
-                    if (m > 0 || sec > 0) {
-                        startTimeInMillis = (m * 60 + sec) * 1000L
-                        timeLeftInMillis = startTimeInMillis
-                        updateCountDownText()
-                    }
-                }
+                if (isUpdatingFieldsProgrammatically || isTimerRunning) return
+                val m = etMinutes.text.toString().toLongOrNull() ?: 0L
+                val sec = etSeconds.text.toString().toLongOrNull() ?: 0L
+                startTimeInMillis = (m * 60 + sec) * 1000L
+                timeLeftInMillis = startTimeInMillis
+                updateCountDownText()
             }
         }
         etMinutes.addTextChangedListener(autoUpdateWatcher)
@@ -152,19 +161,36 @@ class TimerDialog : DialogFragment() {
         }
     }
 
+    private fun setInputFields(minutes: Long, seconds: Long) {
+        isUpdatingFieldsProgrammatically = true
+        etMinutes.setText(String.format(Locale.getDefault(), "%02d", minutes))
+        etSeconds.setText(String.format(Locale.getDefault(), "%02d", seconds))
+        isUpdatingFieldsProgrammatically = false
+    }
+
     private fun setPresetMinutes(minutes: Long) {
         stopAlarmSound()
-        pauseTimer()
+        countDownTimer?.cancel()
+        countDownTimer = null
+        isTimerRunning = false
+        btnStart.text = "Mulai Timer"
+
         startTimeInMillis = minutes * 60 * 1000L
         timeLeftInMillis = startTimeInMillis
-        etMinutes.setText(String.format(Locale.getDefault(), "%02d", minutes))
-        etSeconds.setText("00")
+        setInputFields(minutes, 0)
         updateCountDownText()
+
+        BakeryStorageManager.simpanAtauUpdateTimerKeSupabase(
+            targetResepId,
+            minutes.toInt(),
+            (minutes * 60).toInt(),
+            "stopped",
+            context
+        )
         Toast.makeText(context, "Timer diset ke $minutes menit", Toast.LENGTH_SHORT).show()
     }
 
     private fun applyCustomTimeFromInput() {
-        pauseTimer()
         val m = etMinutes.text.toString().toLongOrNull() ?: 0L
         val sec = etSeconds.text.toString().toLongOrNull() ?: 0L
 
@@ -173,9 +199,29 @@ class TimerDialog : DialogFragment() {
             return
         }
 
-        startTimeInMillis = (m * 60 + sec) * 1000L
+        countDownTimer?.cancel()
+        countDownTimer = null
+        isTimerRunning = false
+        btnStart.text = "Mulai Timer"
+
+        val totalSeconds = m * 60 + sec
+        val normMinutes = totalSeconds / 60
+        val normSeconds = totalSeconds % 60
+
+        startTimeInMillis = totalSeconds * 1000L
         timeLeftInMillis = startTimeInMillis
+
+        // Sinkronkan field input Menit & Detik agar sesuai durasi aktif (mis. 00 & 01)
+        setInputFields(normMinutes, normSeconds)
         updateCountDownText()
+
+        BakeryStorageManager.simpanAtauUpdateTimerKeSupabase(
+            targetResepId,
+            normMinutes.toInt(),
+            totalSeconds.toInt(),
+            "stopped",
+            context
+        )
         Toast.makeText(context, "Waktu timer berhasil diset!", Toast.LENGTH_SHORT).show()
     }
 
@@ -246,11 +292,11 @@ class TimerDialog : DialogFragment() {
     private fun resetTimer() {
         stopAlarmSound()
         countDownTimer?.cancel()
+        countDownTimer = null
         isTimerRunning = false
         startTimeInMillis = 0L
         timeLeftInMillis = 0L
-        etMinutes.setText("")
-        etSeconds.setText("")
+        setInputFields(0, 0)
         updateCountDownText()
         btnStart.text = "Mulai Timer"
 

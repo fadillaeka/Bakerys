@@ -125,7 +125,7 @@
                             android:id="@+id/tvJumlahTerunggah"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="12"
+                            android:text="0"
                             android:textColor="#802C3E"
                             android:textSize="16sp"
                             android:textStyle="bold" />
@@ -147,7 +147,7 @@
                             android:id="@+id/tvJumlahDraft"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="5"
+                            android:text="0"
                             android:textColor="#802C3E"
                             android:textSize="16sp"
                             android:textStyle="bold" />

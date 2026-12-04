@@ -51,6 +51,49 @@
             android:contentDescription="Tutup" />
     </RelativeLayout>
 
+    <!-- Baris Aksi Manajemen Notifikasi -->
+    <LinearLayout
+        android:id="@+id/layoutAksiNotif"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTandaiDibaca"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="Tandai semua dibaca"
+            android:textAllCaps="false"
+            android:textColor="#FFF9F8"
+            android:textSize="11sp"
+            app:cornerRadius="18dp"
+            app:strokeColor="#FCEBE5"
+            app:strokeWidth="1dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnHapusSemuaNotif"
+            style="@style/Widget.Material3.Button.UnelevatedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:backgroundTint="#FCEBE5"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="Hapus semua"
+            android:textAllCaps="false"
+            android:textColor="#802C3E"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            app:cornerRadius="18dp" />
+    </LinearLayout>
+
     <!-- Daftar Riwayat Notifikasi (RecyclerView) -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvNotifDialog"
@@ -60,5 +103,16 @@
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
         tools:listitem="@layout/item_notifikasi"
         tools:itemCount="9" />
+
+    <TextView
+        android:id="@+id/tvEmptyNotif"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingVertical="24dp"
+        android:text="Belum ada notifikasi."
+        android:textColor="#FCEBE5"
+        android:textSize="13sp"
+        android:visibility="gone" />
 
 </LinearLayout>

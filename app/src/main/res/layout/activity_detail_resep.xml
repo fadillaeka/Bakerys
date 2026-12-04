@@ -40,7 +40,7 @@
                     android:id="@+id/tvDetailTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="No-Bake Pumpkin Cheesecake Bars"
+                    android:text=""
                     android:textColor="#3E2723"
                     android:textSize="22sp"
                     android:textStyle="bold" />
@@ -50,47 +50,106 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Oleh Author"
+                    android:text=""
                     android:textColor="#8D6E63"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:visibility="gone" />
 
-                <com.google.android.material.card.MaterialCardView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    app:cardBackgroundColor="#802C3E"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="0dp">
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/tvWaktuMemasak"
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/cardWaktuMemasak"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="4dp"
-                        android:text="⏱️ 50 Menit"
-                        android:textColor="#FFF9F8"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-                </com.google.android.material.card.MaterialCardView>
+                        android:visibility="gone"
+                        app:cardBackgroundColor="#802C3E"
+                        app:cardCornerRadius="12dp"
+                        app:cardElevation="0dp">
+
+                        <TextView
+                            android:id="@+id/tvWaktuMemasak"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="6dp"
+                            android:text=""
+                            android:textColor="#FFF9F8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/btnLikeDetail"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        app:cardBackgroundColor="#FCEBE5"
+                        app:cardCornerRadius="16dp"
+                        app:cardElevation="1dp"
+                        app:strokeColor="#D7B5AE"
+                        app:strokeWidth="1dp">
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="6dp">
+
+                            <ImageView
+                                android:id="@+id/ivLikeDetail"
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:contentDescription="Suka Resep"
+                                android:src="@drawable/ic_heart_outline"
+                                app:tint="#802C3E" />
+
+                            <TextView
+                                android:id="@+id/tvLikeCountDetail"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:text="0 Suka"
+                                android:textColor="#802C3E"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
 
                 <TextView
+                    android:id="@+id/tvLabelTentangResep"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
                     android:text="Tentang Resep"
                     android:textColor="#3E2723"
                     android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:textStyle="bold"
+                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/tvTentangResep"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Resep No-Bake Pumpkin Cheesecake Bars ini terdiri dari lapisan dasar biskuit graham dengan isian cheesecake labu yang lembut dan krim kocok manis ."
+                    android:text=""
                     android:textColor="#5D4037"
-                    android:textSize="13sp" />
+                    android:textSize="13sp"
+                    android:visibility="gone" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -200,7 +259,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:lineSpacingExtra="4dp"
-                            android:text="• 1 1/4 cangkir remahan biskuit graham\n• 1/3 cangkir mentega cair\n• 2 sendok makan gula pasir\n• 1 kaleng (15 ons) labu\n• 1 kemasan (8 ons) keju krim\n• 1 sendok makan gula merah"
+                            android:text=""
                             android:textColor="#3E2723"
                             android:textSize="12sp" />
 
@@ -211,7 +270,7 @@
                             android:layout_weight="1"
                             android:layout_marginStart="8dp"
                             android:lineSpacingExtra="4dp"
-                            android:text="• 2 sendok teh bumbu pai labu\n• 8 ons cokelat putih\n• 3/4 cangkir krim kental\n• 1/4 cangkir gula halus\n• 1/2 sendok teh ekstrak vanila"
+                            android:text=""
                             android:textColor="#3E2723"
                             android:textSize="12sp" />
 
@@ -219,9 +278,11 @@
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardLabelBahanPengganti"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="8dp"
+                    android:visibility="gone"
                     app:cardBackgroundColor="#802C3E"
                     app:cardCornerRadius="10dp"
                     app:cardElevation="0dp">
@@ -238,9 +299,11 @@
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardBahanPengganti"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:minHeight="80dp"
+                    android:minHeight="60dp"
+                    android:visibility="gone"
                     app:cardBackgroundColor="#FCEBE5"
                     app:cardCornerRadius="16dp"
                     app:cardElevation="0dp"
@@ -252,7 +315,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:padding="12dp"
-                        android:text="• Mentega cair dapat diganti dengan minyak kelapa cair."
+                        android:text=""
                         android:textColor="#3E2723"
                         android:textSize="12sp" />
                 </com.google.android.material.card.MaterialCardView>
@@ -298,54 +361,22 @@
                         android:contentDescription="Timer" />
                 </LinearLayout>
 
+                <!-- Kontainer Langkah Memasak Dinamis -->
                 <LinearLayout
+                    android:id="@+id/containerLangkahMemasak"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginBottom="12dp">
-                    <TextView android:layout_width="28dp" android:layout_height="28dp" android:background="@drawable/bg_circle_peach" android:gravity="center" android:text="1" android:textColor="#802C3E" android:textStyle="bold" android:textSize="13sp" />
-                    <TextView android:id="@+id/tvLangkah1" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="45dp" android:layout_weight="1" android:layout_marginStart="12dp" android:background="@drawable/bg_ffd2be_input" android:padding="12dp" android:gravity="center_vertical" android:textColor="#3E2723" android:textSize="12sp" />
-                </LinearLayout>
+                    android:orientation="vertical" />
 
-                <LinearLayout
+                <TextView
+                    android:id="@+id/tvLangkahKosong"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginBottom="12dp">
-                    <TextView android:layout_width="28dp" android:layout_height="28dp" android:background="@drawable/bg_circle_peach" android:gravity="center" android:text="2" android:textColor="#802C3E" android:textStyle="bold" android:textSize="13sp" />
-                    <TextView android:id="@+id/tvLangkah2" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="45dp" android:layout_weight="1" android:layout_marginStart="12dp" android:background="@drawable/bg_ffd2be_input" android:padding="12dp" android:gravity="center_vertical" android:textColor="#3E2723" android:textSize="12sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginBottom="12dp">
-                    <TextView android:layout_width="28dp" android:layout_height="28dp" android:background="@drawable/bg_circle_peach" android:gravity="center" android:text="3" android:textColor="#802C3E" android:textStyle="bold" android:textSize="13sp" />
-                    <TextView android:id="@+id/tvLangkah3" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="45dp" android:layout_weight="1" android:layout_marginStart="12dp" android:background="@drawable/bg_ffd2be_input" android:padding="12dp" android:gravity="center_vertical" android:textColor="#3E2723" android:textSize="12sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginBottom="12dp">
-                    <TextView android:layout_width="28dp" android:layout_height="28dp" android:background="@drawable/bg_circle_peach" android:gravity="center" android:text="4" android:textColor="#802C3E" android:textStyle="bold" android:textSize="13sp" />
-                    <TextView android:id="@+id/tvLangkah4" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="45dp" android:layout_weight="1" android:layout_marginStart="12dp" android:background="@drawable/bg_ffd2be_input" android:padding="12dp" android:gravity="center_vertical" android:textColor="#3E2723" android:textSize="12sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-                    <TextView android:layout_width="28dp" android:layout_height="28dp" android:background="@drawable/bg_circle_peach" android:gravity="center" android:text="5" android:textColor="#802C3E" android:textStyle="bold" android:textSize="13sp" />
-                    <TextView android:id="@+id/tvLangkah5" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="45dp" android:layout_weight="1" android:layout_marginStart="12dp" android:background="@drawable/bg_ffd2be_input" android:padding="12dp" android:gravity="center_vertical" android:textColor="#3E2723" android:textSize="12sp" />
-                </LinearLayout>
+                    android:paddingVertical="8dp"
+                    android:text="Belum ada langkah memasak yang ditambahkan."
+                    android:textColor="#FCEBE5"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
 
                 <!-- Tombol Komentar Resep -->
                 <com.google.android.material.button.MaterialButton

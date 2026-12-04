@@ -12,7 +12,11 @@ data class ResepModel(
     val imageUri: Uri? = null,
     val fotoUrl: String? = null,
     var isFavorite: Boolean = false,
-    var isDisukai: Boolean = false
+    var isDisukai: Boolean = false,
+    val tentang: String = "",
+    val waktuPanggang: Int? = null,
+    val porsi: String? = null,
+    var likeCount: Int = 0
 )
 
 fun dapatkanGambarResepSesuai(judul: String, fallback: Int? = null): Int {

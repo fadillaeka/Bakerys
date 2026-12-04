@@ -43,17 +43,22 @@ class DisukaiFragment : Fragment() {
                 val intent = Intent(requireContext(), DetailResepActivity::class.java).apply {
                     putExtra("EXTRA_JUDUL", resep.judul)
                     putExtra("EXTRA_GAMBAR", resep.gambar ?: R.drawable.dubai)
+                    putExtra("EXTRA_FOTO_URL", resep.fotoUrl ?: resep.imageUri?.toString())
                     if (resep.id != null) {
                         putExtra("EXTRA_RESEP_ID", resep.id)
                     }
 
-                    val durasiFormat = if (resep.deskripsi.contains("•")) {
-                        "⏱️ " + resep.deskripsi.split("•").last().trim()
-                    } else {
-                        "⏱️ " + resep.deskripsi
+                    val durasiFormat = when {
+                        resep.waktuPanggang != null && resep.waktuPanggang > 0 -> {
+                            val porsiStr = if (!resep.porsi.isNullOrBlank()) " • ${resep.porsi}" else ""
+                            "⏱️ ${resep.waktuPanggang} Menit$porsiStr"
+                        }
+                        !resep.porsi.isNullOrBlank() -> resep.porsi
+                        resep.id == null && resep.deskripsi.isNotBlank() -> "⏱️ ${resep.deskripsi}"
+                        else -> ""
                     }
                     putExtra("EXTRA_WAKTU", durasiFormat)
-                    putExtra("EXTRA_TENTANG", "Resep olahan lezat ${resep.judul} yang mudah dan praktis dibuat di rumah.")
+                    putExtra("EXTRA_TENTANG", resep.tentang)
                 }
                 startActivity(intent)
             }

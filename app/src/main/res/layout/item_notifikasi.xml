@@ -20,10 +20,19 @@
     <!-- Teks Keterangan Notifikasi -->
     <TextView
         android:id="@+id/tvNotifText"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_weight="1"
         android:text="User 1 menyukai resep Anda."
         android:textColor="#FFF9F8"
         android:textSize="13sp" />
+
+    <View
+        android:id="@+id/viewUnreadDot"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_circle_peach"
+        android:visibility="visible" />
 
 </LinearLayout>

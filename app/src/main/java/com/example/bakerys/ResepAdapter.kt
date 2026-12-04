@@ -4,7 +4,9 @@
 )
 package com.example.bakerys
 
+import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.view.LayoutInflater
@@ -26,6 +28,8 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
     class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val imgKue: ImageView? = itemView.findViewById(R.id.imgKue)
         val btnFavorite: ImageView? = itemView.findViewById(R.id.btnFavorite)
+        val cardLikeBadge: View? = itemView.findViewById(R.id.cardLikeBadge)
+        val tvLikeCountCard: TextView? = itemView.findViewById(R.id.tvLikeCountCard)
         val tvJudulKue: TextView? = itemView.findViewById(R.id.tvJudulKue)
         val tvWaktuLevel: TextView? = itemView.findViewById(R.id.tvWaktuLevel)
     }
@@ -41,7 +45,12 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
         val item = listResep[position]
 
         holder.tvJudulKue?.text = item.judul
-        holder.tvWaktuLevel?.text = item.deskripsi
+        if (item.deskripsi.isNotBlank()) {
+            holder.tvWaktuLevel?.visibility = View.VISIBLE
+            holder.tvWaktuLevel?.text = item.deskripsi
+        } else {
+            holder.tvWaktuLevel?.visibility = View.GONE
+        }
 
         // Pasang gambar kue secara dinamik dengan pengamanan SecurityException
         var gambarBerhasil = false
@@ -76,35 +85,63 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
             .setDuration(300)
             .start()
 
-        // Sinkronkan status favorit awal dari DisukaiFragment agar warna selalu konsisten saat di-scroll
-        item.isFavorite = DisukaiFragment.daftarResepDisukai.any { it.judul == item.judul || (it.id != null && it.id == item.id) }
-        updateHeartColor(holder.btnFavorite, item.isFavorite)
+        // Sinkronkan status favorit awal dari DisukaiFragment atau server summary
+        val inDisukai = DisukaiFragment.daftarResepDisukai.any {
+            it.judul.equals(item.judul, ignoreCase = true) || (it.id != null && it.id == item.id)
+        }
+        if (inDisukai) {
+            item.isFavorite = true
+            if (item.likeCount == 0) item.likeCount = 1
+        }
+        updateLikeDisplay(holder, item)
 
-        // --- AKSI KLIK TOMBOL FAVORIT / LIKE (TABEL: resep_disukai) ---
-        holder.btnFavorite?.setOnClickListener {
-            animasiMembal(it) // Efek ikon hati membal saat diklik
-            item.isFavorite = !item.isFavorite
+        // --- AKSI KLIK TOMBOL FAVORIT / LIKE (SINKRON TABEL: suka & resep_disukai) ---
+        val likeClickListener = View.OnClickListener {
+            holder.btnFavorite?.let { animasiMembal(it) }
+            val nextLiked = !item.isFavorite
+            item.isFavorite = nextLiked
+            item.isDisukai = nextLiked
+            item.likeCount = if (nextLiked) {
+                item.likeCount + 1
+            } else {
+                (item.likeCount - 1).coerceAtLeast(0)
+            }
 
             val context = holder.itemView.context
-            if (item.isFavorite) {
+            if (nextLiked) {
                 DisukaiFragment.tambahKeDisukai(item)
                 Toast.makeText(context, "${item.judul} ditambahkan ke Disukai", Toast.LENGTH_SHORT).show()
             } else {
-                DisukaiFragment.daftarResepDisukai.removeAll { it.judul == item.judul || (it.id != null && it.id == item.id) }
+                DisukaiFragment.daftarResepDisukai.removeAll {
+                    it.judul.equals(item.judul, ignoreCase = true) || (it.id != null && it.id == item.id)
+                }
                 Toast.makeText(context, "${item.judul} dihapus dari Disukai", Toast.LENGTH_SHORT).show()
             }
 
             BakeryStorageManager.simpanDaftarDisukai(context, DisukaiFragment.daftarResepDisukai)
+            updateLikeDisplay(holder, item)
 
-            // Simpan perubahan ke tabel resep_disukai Supabase
             CoroutineScope(Dispatchers.IO).launch {
-                val resepId = item.id ?: BakeryStorageManager.cariAtauBuatResep(item.judul, item.deskripsi, item.fotoUrl, context)
-                BakeryStorageManager.simpanResepDisukaiKeSupabase(context, resepId, item.isFavorite)
+                val resepId = item.id ?: BakeryStorageManager.cariAtauBuatResep(
+                    judul = item.judul,
+                    deskripsi = item.tentang,
+                    gambarUrl = item.fotoUrl,
+                    context = context
+                )
+                val result = BakeryStorageManager.toggleSukaResep(context, resepId, nextLiked)
+                result.onSuccess { serverCount ->
+                    val resolvedCount = if (nextLiked && serverCount <= 0) 1 else serverCount
+                    item.likeCount = resolvedCount
+                    (context as? Activity)?.runOnUiThread {
+                        if (holder.adapterPosition != RecyclerView.NO_POSITION) {
+                            holder.tvLikeCountCard?.text = resolvedCount.toString()
+                        }
+                    }
+                }
             }
-
-            // Update warna secara instan
-            updateHeartColor(holder.btnFavorite, item.isFavorite)
         }
+        holder.btnFavorite?.setOnClickListener(likeClickListener)
+        holder.cardLikeBadge?.setOnClickListener(likeClickListener)
 
         // --- AKSI KLIK KARTU UNTUK MEMBUKA DETAIL RESEP ---
         holder.itemView.setOnClickListener {
@@ -122,13 +159,17 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
                     putExtra("EXTRA_RESEP_ID", item.id)
                 }
 
-                val durasiFormat = if (item.deskripsi.contains("•")) {
-                    "⏱️ " + item.deskripsi.split("•").last().trim()
-                } else {
-                    "⏱️ " + item.deskripsi
+                val durasiFormat = when {
+                    item.waktuPanggang != null && item.waktuPanggang > 0 -> {
+                        val porsiStr = if (!item.porsi.isNullOrBlank()) " • ${item.porsi}" else ""
+                        "⏱️ ${item.waktuPanggang} Menit$porsiStr"
+                    }
+                    !item.porsi.isNullOrBlank() -> item.porsi
+                    item.id == null && item.deskripsi.isNotBlank() -> "⏱️ ${item.deskripsi}"
+                    else -> ""
                 }
                 putExtra("EXTRA_WAKTU", durasiFormat)
-                putExtra("EXTRA_TENTANG", "Resep olahan lezat ${item.judul} yang mudah dan praktis dibuat di rumah.")
+                putExtra("EXTRA_TENTANG", item.tentang)
             }
             context.startActivity(intent)
         }
@@ -151,11 +192,15 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
             .start()
     }
 
-    private fun updateHeartColor(imageView: ImageView?, isFavorite: Boolean) {
-        if (isFavorite) {
-            imageView?.setColorFilter(Color.parseColor("#FF3B30")) // Merah menyala
+    private fun updateLikeDisplay(holder: ViewHolder, item: ResepModel) {
+        val imageView = holder.btnFavorite
+        if (item.isFavorite) {
+            imageView?.setImageResource(R.drawable.ic_heart_filled)
+            imageView?.imageTintList = ColorStateList.valueOf(Color.parseColor("#FF3B30"))
         } else {
-            imageView?.setColorFilter(Color.parseColor("#8C7A6B")) // Abu-abu / Cokelat tua
+            imageView?.setImageResource(R.drawable.ic_heart_outline)
+            imageView?.imageTintList = ColorStateList.valueOf(Color.parseColor("#802C3E"))
         }
+        holder.tvLikeCountCard?.text = item.likeCount.toString()
     }
 }

@@ -397,12 +397,13 @@ class BerandaFragment : Fragment() {
                     val resepDb = resepDeferred.await()
                     val listDbDisukai = disukaiDeferred.await()
 
-                    if (listDbDisukai.isNotEmpty()) {
-                        DisukaiFragment.daftarResepDisukai.clear()
-                        DisukaiFragment.daftarResepDisukai.addAll(listDbDisukai)
-                    }
+                    DisukaiFragment.daftarResepDisukai.clear()
+                    DisukaiFragment.daftarResepDisukai.addAll(listDbDisukai)
+                    BakeryStorageManager.simpanDaftarDisukai(ctx, DisukaiFragment.daftarResepDisukai)
 
                     if (resepDb.isNotEmpty()) {
+                        val dbIds = resepDb.mapNotNull { it.id }
+                        val sukaMap = BakeryStorageManager.ambilRingkasanSukaResep(ctx, dbIds)
                         val hasilGabung = mutableListOf<ResepModel>()
 
                         // 1. Resep buatan pengguna yang baru dipublikasikan: tampil paling atas di bawah Bake of the Day
@@ -410,11 +411,19 @@ class BerandaFragment : Fragment() {
                             semuaDataResep.none { it.judul.equals(dbItem.judul, ignoreCase = true) }
                         }
                         for (dbItem in resepUserPublikasi) {
-                            val itemFinal = if (dbItem.gambar == null || dbItem.gambar == R.drawable.dubai) {
+                            val likeInfo = dbItem.id?.let { sukaMap[it] }
+                            val baseItem = if (dbItem.gambar == null || dbItem.gambar == R.drawable.dubai) {
                                 dbItem.copy(gambar = dapatkanGambarResepSesuai(dbItem.judul, dbItem.gambar))
                             } else {
                                 dbItem
                             }
+                            val itemFinal = if (likeInfo != null) {
+                                baseItem.copy(
+                                    likeCount = likeInfo.first,
+                                    isFavorite = likeInfo.second,
+                                    isDisukai = likeInfo.second
+                                )
+                            } else baseItem
                             hasilGabung.add(itemFinal)
                         }
 
@@ -422,11 +431,19 @@ class BerandaFragment : Fragment() {
                         for (item in semuaDataResep) {
                             val dbMatch = resepDb.find { it.judul.equals(item.judul, ignoreCase = true) }
                             val itemFinal = if (dbMatch != null) {
-                                if (dbMatch.fotoUrl.isNullOrEmpty() && dbMatch.imageUri == null) {
+                                val likeInfo = dbMatch.id?.let { sukaMap[it] }
+                                val baseMatch = if (dbMatch.fotoUrl.isNullOrEmpty() && dbMatch.imageUri == null) {
                                     dbMatch.copy(gambar = item.gambar)
                                 } else {
                                     dbMatch
                                 }
+                                if (likeInfo != null) {
+                                    baseMatch.copy(
+                                        likeCount = likeInfo.first,
+                                        isFavorite = likeInfo.second,
+                                        isDisukai = likeInfo.second
+                                    )
+                                } else baseMatch
                             } else {
                                 item
                             }

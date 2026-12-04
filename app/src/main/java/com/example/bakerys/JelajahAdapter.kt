@@ -10,6 +10,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.fragment.app.FragmentActivity
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.card.MaterialCardView
 
 class JelajahAdapter(
     private val recipeList: List<Recipe>,
@@ -20,6 +21,7 @@ class JelajahAdapter(
         val ivThumb: ImageView = itemView.findViewById(R.id.ivJelajahThumb)
         val tvTitle: TextView = itemView.findViewById(R.id.tvJelajahTitle)
         val tvDesc: TextView = itemView.findViewById(R.id.tvJelajahDesc)
+        val cardLike: MaterialCardView? = itemView.findViewById(R.id.cardLikeJelajah)
         val btnLike: ImageView = itemView.findViewById(R.id.btnLike)
         val tvJumlahLike: TextView = itemView.findViewById(R.id.tvJumlahLike)
         val btnComment: ImageView = itemView.findViewById(R.id.btnComment)
@@ -53,42 +55,51 @@ class JelajahAdapter(
             holder.ivThumb.setImageResource(recipe.imageResId ?: R.drawable.dubai)
         }
 
-        updateLikeUI(holder.btnLike, recipe.isLiked)
+        updateLikeUI(holder, recipe.isLiked)
 
         // Hanya bisa melihat postingan, memberi like, dan berkomentar (tidak bisa membuka detail resep)
         holder.itemView.setOnClickListener(null)
         holder.itemView.isClickable = false
 
-        holder.btnLike.setOnClickListener {
+        val likeClick = View.OnClickListener {
             val animPulse = android.view.animation.AnimationUtils.loadAnimation(holder.itemView.context, R.anim.scale_pulse)
             holder.btnLike.startAnimation(animPulse)
 
-            recipe.isLiked = !recipe.isLiked
-            if (recipe.isLiked) {
+            val nextLiked = !recipe.isLiked
+            recipe.isLiked = nextLiked
+            if (nextLiked) {
                 recipe.likeCount++
             } else if (recipe.likeCount > 0) {
                 recipe.likeCount--
             }
 
-            updateLikeUI(holder.btnLike, recipe.isLiked)
+            updateLikeUI(holder, nextLiked)
             holder.tvJumlahLike.text = "${recipe.likeCount}"
 
             val targetId = if (recipe.id > 0) recipe.id.toLong() else 11L
             BakeryStorageManager.simpanSukaKeSupabase(
-                holder.itemView.context,
-                targetId,
-                recipe.isLiked
+                context = holder.itemView.context,
+                resepId = targetId,
+                isLiked = nextLiked,
+                optimisticCount = recipe.likeCount
             ) { serverCount ->
-                recipe.likeCount = serverCount
-                (holder.itemView.context as? Activity)?.runOnUiThread {
-                    holder.tvJumlahLike.text = "$serverCount"
+                if (serverCount != null) {
+                    val safeCount = if (nextLiked && serverCount <= 0) 1 else serverCount
+                    recipe.likeCount = safeCount
+                    (holder.itemView.context as? Activity)?.runOnUiThread {
+                        if (holder.adapterPosition != RecyclerView.NO_POSITION) {
+                            holder.tvJumlahLike.text = "$safeCount"
+                        }
+                    }
                 }
             }
 
-            if (recipe.isLiked) {
+            if (nextLiked) {
                 NotifikasiBottomSheet.tambahNotif("Seseorang menyukai postingan Anda.")
             }
         }
+        holder.btnLike.setOnClickListener(likeClick)
+        holder.cardLike?.setOnClickListener(likeClick)
 
         holder.btnComment.setOnClickListener {
             NotifikasiBottomSheet.tambahNotif("Seseorang mengomentari postingan Anda.")
@@ -103,13 +114,19 @@ class JelajahAdapter(
 
     override fun getItemCount(): Int = recipeList.size
 
-    private fun updateLikeUI(imageView: ImageView, isLiked: Boolean) {
+    private fun updateLikeUI(holder: JelajahViewHolder, isLiked: Boolean) {
         if (isLiked) {
-            imageView.setImageResource(R.drawable.ic_heart_filled)
-            imageView.imageTintList = null
+            holder.btnLike.setImageResource(R.drawable.ic_heart_filled)
+            holder.btnLike.imageTintList = ColorStateList.valueOf(Color.parseColor("#FF3B30"))
+            holder.cardLike?.setCardBackgroundColor(Color.parseColor("#FFE8E6"))
+            holder.cardLike?.strokeColor = Color.parseColor("#FF3B30")
+            holder.tvJumlahLike.setTextColor(Color.parseColor("#C62828"))
         } else {
-            imageView.setImageResource(R.drawable.ic_heart_outline)
-            imageView.imageTintList = ColorStateList.valueOf(Color.parseColor("#3E2723"))
+            holder.btnLike.setImageResource(R.drawable.ic_heart_outline)
+            holder.btnLike.imageTintList = ColorStateList.valueOf(Color.parseColor("#802C3E"))
+            holder.cardLike?.setCardBackgroundColor(Color.parseColor("#FFFFFF"))
+            holder.cardLike?.strokeColor = Color.parseColor("#D7B5AE")
+            holder.tvJumlahLike.setTextColor(Color.parseColor("#3E2723"))
         }
     }
 }

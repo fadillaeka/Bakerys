@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -66,6 +67,7 @@ class UnggahFragment : Fragment() {
     private lateinit var btnPublikasikanResep: Button
 
     // --- Kontainer & Header ---
+    private lateinit var scrollUnggah: ScrollView
     private lateinit var layoutUnggahResep: LinearLayout
     private lateinit var layoutUnggahPostingan: LinearLayout
     private lateinit var btnTabUnggahResep: MaterialButton
@@ -160,6 +162,7 @@ class UnggahFragment : Fragment() {
 
     private fun initViews(view: View) {
         // Switcher & Kontainer
+        scrollUnggah = view.findViewById(R.id.scrollUnggah)
         layoutUnggahResep = view.findViewById(R.id.layoutUnggahResep)
         layoutUnggahPostingan = view.findViewById(R.id.layoutUnggahPostingan)
         btnTabUnggahResep = view.findViewById(R.id.btnTabUnggahResep)
@@ -249,6 +252,22 @@ class UnggahFragment : Fragment() {
             pickResepImageLauncher.launch("image/*")
         }
 
+        // Pastikan tombol aksi bawah tetap terlihat saat keyboard muncul pada input bagian bawah
+        val scrollTargetRunnable: (View) -> Unit = { targetView ->
+            scrollUnggah.postDelayed({
+                if (isAdded) {
+                    val targetBottom = targetView.bottom + (140 * resources.displayMetrics.density).toInt()
+                    val scrollTarget = (targetBottom - scrollUnggah.height).coerceAtLeast(0)
+                    scrollUnggah.smoothScrollTo(0, scrollTarget)
+                }
+            }, 220)
+        }
+        listOf(etTakaranGram, etTakaranSendok, etBahanPengganti, etLangkahMemasak, etCaption).forEach { field ->
+            field.setOnFocusChangeListener { v, hasFocus ->
+                if (hasFocus) scrollTargetRunnable(v)
+            }
+        }
+
         btnPublikasikanResep.setOnClickListener {
             prosesPublikasiResep()
         }
@@ -298,29 +317,72 @@ class UnggahFragment : Fragment() {
         }
     }
 
-    private fun prosesPublikasiResep() {
-        if (!btnPublikasikanResep.isEnabled) return
+    private fun validasiFormResep(isPublish: Boolean): Boolean {
+        etJudulResep.error = null
+        etBahanUtama.error = null
+        etTakaranGram.error = null
+        etLangkahMemasak.error = null
+
         val judul = etJudulResep.text.toString().trim()
-        if (judul.isEmpty()) {
-            etJudulResep.error = "Judul resep wajib diisi!"
+        if (judul.length < 3) {
+            val msg = "Judul resep wajib diisi minimal 3 karakter!"
+            etJudulResep.error = msg
             etJudulResep.requestFocus()
-            return
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+            return false
         }
 
-        val bahanUtama = etBahanUtama.text.toString().trim()
-        if (bahanUtama.isEmpty()) {
-            etBahanUtama.error = "Bahan utama resep wajib diisi!"
+        val rawBahanLines = etBahanUtama.text.toString().lines().dropLastWhile { it.isBlank() }
+        val rawGramLines = etTakaranGram.text.toString().lines()
+        val hasAnyBahan = rawBahanLines.any { it.isNotBlank() }
+
+        if (isPublish && !hasAnyBahan) {
+            val msg = "Bahan utama resep wajib diisi!"
+            etBahanUtama.error = msg
             etBahanUtama.requestFocus()
-            return
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+            return false
+        }
+
+        // Jika baris Bahan Utama diisi, maka Takaran Gram pada baris yang sama wajib diisi
+        if (hasAnyBahan) {
+            for ((idx, line) in rawBahanLines.withIndex()) {
+                if (line.isNotBlank()) {
+                    val gramAtRow = rawGramLines.getOrNull(idx)?.trim().orEmpty()
+                    if (gramAtRow.isEmpty()) {
+                        val msg = "Takaran gram pada baris ${idx + 1} (untuk \"${line.trim()}\") wajib diisi!"
+                        etTakaranGram.error = msg
+                        etTakaranGram.requestFocus()
+                        Toast.makeText(requireContext(), msg, Toast.LENGTH_LONG).show()
+                        return false
+                    }
+                }
+            }
         }
 
         val langkahMemasak = etLangkahMemasak.text.toString().trim()
-        if (langkahMemasak.isEmpty()) {
-            etLangkahMemasak.error = "Langkah memasak wajib diisi!"
+        val validSteps = langkahMemasak.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val hasMeaningfulInstruction = validSteps.any { step ->
+            step.count { it.isLetter() } >= 4
+        }
+        if (validSteps.isEmpty() || langkahMemasak.length < 10 || !hasMeaningfulInstruction) {
+            val msg = "Langkah memasak wajib diisi dengan instruksi yang jelas (minimal 10 karakter)!"
+            etLangkahMemasak.error = msg
             etLangkahMemasak.requestFocus()
-            return
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_LONG).show()
+            return false
         }
 
+        return true
+    }
+
+    private fun prosesPublikasiResep() {
+        if (!btnPublikasikanResep.isEnabled) return
+        if (!validasiFormResep(isPublish = true)) return
+
+        val judul = etJudulResep.text.toString().trim()
+        val bahanUtama = etBahanUtama.text.toString().trim()
+        val langkahMemasak = etLangkahMemasak.text.toString().trim()
         val deskripsi = etDeskripsiResep.text.toString().trim()
         val waktuPanggang = etWaktuPanggang.text.toString().trim().toIntOrNull()
         val porsi = etPorsiResep.text.toString().trim()
@@ -334,7 +396,7 @@ class UnggahFragment : Fragment() {
             user_id = currentUserId,
             kategori_id = getSelectedKategoriId(),
             judul = judul,
-            deskripsi = deskripsi.ifEmpty { "Resep olahan lezat kreasi baker." },
+            deskripsi = deskripsi.ifEmpty { null },
             gambar = resepImageUri?.toString(),
             waktu_panggang = waktuPanggang,
             porsi = porsi.ifEmpty { null },
@@ -346,16 +408,17 @@ class UnggahFragment : Fragment() {
             langkah_memasak = langkahMemasak.ifEmpty { null }
         )
 
-        // Parse list bahan_resep
+        // Parse list bahan_resep dengan penjajaran indeks baris yang konsisten
         val listBahan = mutableListOf<BahanResep>()
-        val barisBahan = bahanUtama.lines().filter { it.isNotBlank() }
-        val barisSendok = takaranSendok.lines().filter { it.isNotBlank() }
-        val barisGram = takaranGram.lines().filter { it.isNotBlank() }
+        val rawBahanLines = etBahanUtama.text.toString().lines().dropLastWhile { it.isBlank() }
+        val rawSendokLines = etTakaranSendok.text.toString().lines()
+        val rawGramLines = etTakaranGram.text.toString().lines()
 
-        for (i in barisBahan.indices) {
-            val nama = barisBahan[i].trim()
-            val sdm = barisSendok.getOrNull(i)?.trim()
-            val gr = barisGram.getOrNull(i)?.trim()
+        for (i in rawBahanLines.indices) {
+            val nama = rawBahanLines[i].trim()
+            if (nama.isEmpty()) continue
+            val sdm = rawSendokLines.getOrNull(i)?.trim()?.ifEmpty { null }
+            val gr = rawGramLines.getOrNull(i)?.trim()?.ifEmpty { null }
             listBahan.add(
                 BahanResep(
                     resep_id = 0L,
@@ -406,9 +469,10 @@ class UnggahFragment : Fragment() {
                     // Optimistic UI: langsung tambahkan ke cache Beranda di urutan paling atas
                     val deskripsiCard = if (waktuPanggang != null && waktuPanggang > 0) {
                         val porsiStr = if (porsi.isNotEmpty()) " • $porsi" else ""
-                        "⏱️ ${waktuPanggang}m$porsiStr • ${finalResep.deskripsi ?: ""}"
+                        val descSuffix = if (deskripsi.isNotEmpty()) " • $deskripsi" else ""
+                        "⏱️ ${waktuPanggang}m$porsiStr$descSuffix"
                     } else {
-                        finalResep.deskripsi ?: "Resep olahan lezat kreasi baker."
+                        deskripsi
                     }
                     RecipeRepository.tambahResepBerandaKeCache(
                         ResepModel(
@@ -417,7 +481,10 @@ class UnggahFragment : Fragment() {
                             deskripsi = deskripsiCard,
                             gambar = if (resepImageUri == null) dapatkanGambarResepSesuai(judul) else null,
                             imageUri = resepImageUri,
-                            fotoUrl = resepImageUri?.toString()
+                            fotoUrl = resepImageUri?.toString(),
+                            tentang = deskripsi,
+                            waktuPanggang = waktuPanggang,
+                            porsi = porsi.ifEmpty { null }
                         )
                     )
 
@@ -460,13 +527,9 @@ class UnggahFragment : Fragment() {
 
     private fun prosesSimpanDraftResep() {
         if (!btnSimpanDraftResep.isEnabled) return
-        val judul = etJudulResep.text.toString().trim()
-        if (judul.isEmpty()) {
-            etJudulResep.error = "Judul resep wajib diisi untuk menyimpan draf!"
-            etJudulResep.requestFocus()
-            return
-        }
+        if (!validasiFormResep(isPublish = false)) return
 
+        val judul = etJudulResep.text.toString().trim()
         val deskripsi = etDeskripsiResep.text.toString().trim()
         val waktuPanggang = etWaktuPanggang.text.toString().trim().toIntOrNull()
         val porsi = etPorsiResep.text.toString().trim()
@@ -481,7 +544,7 @@ class UnggahFragment : Fragment() {
             user_id = currentUserId,
             kategori_id = getSelectedKategoriId(),
             judul = judul,
-            deskripsi = deskripsi.ifEmpty { "Draft resep olahan kreasi baker." },
+            deskripsi = deskripsi.ifEmpty { null },
             gambar = resepImageUri?.toString(),
             waktu_panggang = waktuPanggang,
             porsi = porsi.ifEmpty { null },

@@ -33,6 +33,43 @@ object BakeryStorageManager {
     private const val KEY_DISUKAI = "key_daftar_disukai"
     private const val KEY_TERSIMPAN = "key_daftar_tersimpan"
     private const val KEY_DRAFT = "key_daftar_draft"
+    private const val KEY_POST_LIKES_LOCAL = "key_post_likes_local"
+
+    private fun JsonObject.strOrNull(key: String): String? {
+        val v = this[key]?.jsonPrimitive?.contentOrNull?.trim()
+        return if (v.isNullOrEmpty() || v == "null") null else v
+    }
+
+    private fun simpanLikePostLokal(context: Context?, postId: Long, isLiked: Boolean, count: Int) {
+        if (context == null) return
+        try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_POST_LIKES_LOCAL, "{}") ?: "{}"
+            val obj = JSONObject(raw)
+            val itemObj = JSONObject().apply {
+                put("liked", isLiked)
+                put("count", count.coerceAtLeast(0))
+            }
+            obj.put(postId.toString(), itemObj)
+            prefs.edit().putString(KEY_POST_LIKES_LOCAL, obj.toString()).apply()
+        } catch (e: Exception) {
+            Log.e("LOCAL_SUKA", "Gagal simpan like lokal: ${e.message}")
+        }
+    }
+
+    private fun ambilLikePostLokal(context: Context?, postId: Long): Pair<Int, Boolean>? {
+        if (context == null) return null
+        return try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_POST_LIKES_LOCAL, null) ?: return null
+            val obj = JSONObject(raw)
+            if (!obj.has(postId.toString())) return null
+            val itemObj = obj.getJSONObject(postId.toString())
+            Pair(itemObj.optInt("count", 0), itemObj.optBoolean("liked", false))
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     // Default UUID fallback jika auth session kosong agar foreign key database tetap valid
     private const val DEFAULT_FALLBACK_USER_ID = "5f56f432-b24a-434c-8ce1-b3669d34b303"
@@ -123,27 +160,89 @@ object BakeryStorageManager {
                 .decodeList<JsonObject>()
 
             val targetSet = postIds.toHashSet()
-            val countMap = HashMap<Long, Int>()
-            val likedSet = HashSet<Long>()
+            val userSets = HashMap<Long, MutableSet<String>>()
 
             for (row in rows) {
                 val resepId = row["resep_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: continue
                 if (!targetSet.contains(resepId)) continue
-                countMap[resepId] = (countMap[resepId] ?: 0) + 1
-                val uid = row["user_id"]?.jsonPrimitive?.contentOrNull
-                if (uid == currentUserId) {
-                    likedSet.add(resepId)
-                }
+                val uid = row.strOrNull("user_id") ?: continue
+                userSets.getOrPut(resepId) { HashSet() }.add(uid)
             }
 
             postIds.associateWith { id ->
-                Pair(countMap[id] ?: 0, likedSet.contains(id))
+                val serverSet = userSets[id]
+                val serverCount = serverSet?.size ?: 0
+                val serverLiked = serverSet?.contains(currentUserId) == true
+                val localFallback = ambilLikePostLokal(context, id)
+                if (serverCount > 0 || serverLiked) {
+                    Pair(serverCount, serverLiked)
+                } else if (localFallback != null) {
+                    localFallback
+                } else {
+                    Pair(0, false)
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("SUPABASE_SUKA", "Gagal ambil ringkasan suka: ${e.message}")
-            emptyMap()
+            postIds.associateWith { id -> ambilLikePostLokal(context, id) ?: Pair(0, false) }
+        }
+    }
+
+    /**
+     * Mengambil jumlah like & status like user dari gabungan tabel suka dan resep_disukai (union distinct user_id).
+     */
+    suspend fun ambilRingkasanSukaResep(
+        context: Context?,
+        resepIds: List<Long>
+    ): Map<Long, Pair<Int, Boolean>> = withContext(Dispatchers.IO) {
+        if (resepIds.isEmpty()) return@withContext emptyMap()
+        val currentUserId = dapatkanUserId(context)
+        val targetSet = resepIds.toHashSet()
+        val userSets = HashMap<Long, MutableSet<String>>()
+
+        coroutineScope {
+            val sukaJob = async {
+                try {
+                    SupabaseClient.instance.from("suka")
+                        .select(Columns.list("resep_id", "user_id"))
+                        .decodeList<JsonObject>()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            val disukaiJob = async {
+                try {
+                    SupabaseClient.instance.from("resep_disukai")
+                        .select(Columns.list("resep_id", "user_id"))
+                        .decodeList<JsonObject>()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+
+            for (row in sukaJob.await()) {
+                val rId = row["resep_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: continue
+                if (!targetSet.contains(rId)) continue
+                val uid = row.strOrNull("user_id") ?: continue
+                userSets.getOrPut(rId) { HashSet() }.add(uid)
+            }
+            for (row in disukaiJob.await()) {
+                val rId = row["resep_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: continue
+                if (!targetSet.contains(rId)) continue
+                val uid = row.strOrNull("user_id") ?: continue
+                userSets.getOrPut(rId) { HashSet() }.add(uid)
+            }
+        }
+
+        resepIds.associateWith { id ->
+            val set = userSets[id]
+            Pair(set?.size ?: 0, set?.contains(currentUserId) == true)
         }
     }
 
@@ -182,7 +281,7 @@ object BakeryStorageManager {
                 val draft = DraftResepAdmin(
                     user_id = currentUserId,
                     judul = caption,
-                    deskripsi = "Draft resep olahan kreasi baker.",
+                    deskripsi = "",
                     gambar = gambarUrl.ifEmpty { null },
                     status = "draft"
                 )
@@ -489,7 +588,8 @@ object BakeryStorageManager {
         context: Context? = null,
         resepId: Long? = 11L,
         isLiked: Boolean,
-        onComplete: ((Int) -> Unit)? = null
+        optimisticCount: Int? = null,
+        onComplete: ((Int?) -> Unit)? = null
     ) {
         CoroutineScope(Dispatchers.IO).launch {
             val targetResepId = if (resepId != null && resepId > 0) resepId else 11L
@@ -497,11 +597,19 @@ object BakeryStorageManager {
                 val currentUserId = dapatkanUserId(context)
 
                 if (isLiked) {
-                    val dataJson = buildJsonObject {
-                        put("user_id", currentUserId)
-                        put("resep_id", targetResepId)
+                    val existing = SupabaseClient.instance.from("suka").select {
+                        filter {
+                            eq("user_id", currentUserId)
+                            eq("resep_id", targetResepId)
+                        }
+                    }.decodeList<JsonObject>()
+                    if (existing.isEmpty()) {
+                        val dataJson = buildJsonObject {
+                            put("user_id", currentUserId)
+                            put("resep_id", targetResepId)
+                        }
+                        SupabaseClient.instance.from("suka").insert(dataJson)
                     }
-                    SupabaseClient.instance.from("suka").insert(dataJson)
                     Log.d("SUPABASE_SUKA", "Berhasil like resep/postingan #$targetResepId ke tabel suka")
                 } else {
                     SupabaseClient.instance.from("suka").delete {
@@ -513,28 +621,142 @@ object BakeryStorageManager {
                     Log.d("SUPABASE_SUKA", "Berhasil unlike resep/postingan #$targetResepId dari tabel suka")
                 }
 
-                val count = ambilJumlahSuka(targetResepId)
-                onComplete?.invoke(count)
+                val count = ambilJumlahSukaOrNull(targetResepId)
+                if (count != null && (!isLiked || count > 0)) {
+                    simpanLikePostLokal(context, targetResepId, isLiked, count)
+                    onComplete?.invoke(count)
+                } else {
+                    val safeCount = optimisticCount ?: count
+                    if (safeCount != null) {
+                        simpanLikePostLokal(context, targetResepId, isLiked, safeCount)
+                    }
+                    onComplete?.invoke(null)
+                }
             } catch (e: Exception) {
-                Log.e("SUPABASE_SUKA", "Gagal update tabel suka: ${e.message}")
-                val fallbackCount = ambilJumlahSuka(targetResepId)
-                onComplete?.invoke(fallbackCount)
+                Log.e("SUPABASE_SUKA", "Gagal update tabel suka (fallback lokal dipakai): ${e.message}")
+                if (optimisticCount != null) {
+                    simpanLikePostLokal(context, targetResepId, isLiked, optimisticCount)
+                }
+                // Kembalikan null agar UI tidak menimpa counter optimistik menjadi 0
+                onComplete?.invoke(null)
+            }
+        }
+    }
+
+    suspend fun toggleSukaResep(
+        context: Context?,
+        resepId: Long,
+        isLiked: Boolean
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val currentUserId = dapatkanUserId(context)
+            var anyMutationSucceeded = false
+
+            if (isLiked) {
+                try {
+                    val existingDisukai = SupabaseClient.instance.from("resep_disukai").select {
+                        filter {
+                            eq("user_id", currentUserId)
+                            eq("resep_id", resepId)
+                        }
+                    }.decodeList<JsonObject>()
+                    if (existingDisukai.isEmpty()) {
+                        SupabaseClient.instance.from("resep_disukai").insert(
+                            buildJsonObject {
+                                put("user_id", currentUserId)
+                                put("resep_id", resepId)
+                            }
+                        )
+                    }
+                    anyMutationSucceeded = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("SUPABASE_DISUKAI", "Gagal insert resep_disukai: ${e.message}")
+                }
+
+                try {
+                    val existingSuka = SupabaseClient.instance.from("suka").select {
+                        filter {
+                            eq("user_id", currentUserId)
+                            eq("resep_id", resepId)
+                        }
+                    }.decodeList<JsonObject>()
+                    if (existingSuka.isEmpty()) {
+                        SupabaseClient.instance.from("suka").insert(
+                            buildJsonObject {
+                                put("user_id", currentUserId)
+                                put("resep_id", resepId)
+                            }
+                        )
+                    }
+                    anyMutationSucceeded = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("SUPABASE_SUKA", "Gagal insert suka: ${e.message}")
+                }
+            } else {
+                try {
+                    SupabaseClient.instance.from("resep_disukai").delete {
+                        filter {
+                            eq("user_id", currentUserId)
+                            eq("resep_id", resepId)
+                        }
+                    }
+                    anyMutationSucceeded = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("SUPABASE_DISUKAI", "Gagal delete resep_disukai: ${e.message}")
+                }
+
+                try {
+                    SupabaseClient.instance.from("suka").delete {
+                        filter {
+                            eq("user_id", currentUserId)
+                            eq("resep_id", resepId)
+                        }
+                    }
+                    anyMutationSucceeded = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("SUPABASE_SUKA", "Gagal delete suka: ${e.message}")
+                }
+            }
+
+            if (!anyMutationSucceeded) {
+                return@withContext Result.failure(IllegalStateException("Gagal menyinkronkan like ke Supabase"))
+            }
+
+            val summary = ambilRingkasanSukaResep(context, listOf(resepId))
+            val actualCount = summary[resepId]?.first
+                ?: return@withContext Result.failure(IllegalStateException("Gagal mengambil jumlah like aktual"))
+            Result.success(actualCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun ambilJumlahSukaOrNull(resepId: Long): Int? {
+        return withContext(Dispatchers.IO) {
+            try {
+                val rows = SupabaseClient.instance.from("suka").select(Columns.list("user_id")) {
+                    filter { eq("resep_id", resepId) }
+                }.decodeList<JsonObject>()
+                rows.mapNotNull { it.strOrNull("user_id") }.toSet().size
+            } catch (e: Exception) {
+                Log.e("SUPABASE_SUKA", "Gagal ambil jumlah suka #$resepId: ${e.message}")
+                null
             }
         }
     }
 
     suspend fun ambilJumlahSuka(resepId: Long): Int {
-        return withContext(Dispatchers.IO) {
-            try {
-                val list = SupabaseClient.instance.from("suka").select {
-                    filter { eq("resep_id", resepId) }
-                }.decodeList<JsonObject>()
-                list.size
-            } catch (e: Exception) {
-                Log.e("SUPABASE_SUKA", "Gagal ambil jumlah suka #$resepId: ${e.message}")
-                0
-            }
-        }
+        return ambilJumlahSukaOrNull(resepId) ?: 0
     }
 
     suspend fun cekUserMenyukaiPostingan(context: Context?, resepId: Long): Boolean {
@@ -609,21 +831,36 @@ object BakeryStorageManager {
 
                         if (resepRows.isNotEmpty()) {
                             val r = resepRows.first()
-                            val judul = r["judul"]?.jsonPrimitive?.content ?: "Resep #${item.resep_id}"
-                            val deskripsi = r["deskripsi"]?.jsonPrimitive?.content ?: "Resep olahan lezat kreasi baker."
-                            val foto = r["gambar"]?.jsonPrimitive?.content
+                            val judul = r.strOrNull("judul") ?: "Resep #${item.resep_id}"
+                            val deskripsiRaw = r.strOrNull("deskripsi") ?: ""
+                            val waktuPanggang = r.strOrNull("waktu_panggang")?.toIntOrNull()
+                            val porsi = r.strOrNull("porsi")
+                            val foto = r.strOrNull("gambar")
+                                ?: r.strOrNull("foto_url")
+                                ?: r.strOrNull("gambar_url")
                             val uri = if (!foto.isNullOrEmpty()) Uri.parse(foto) else null
+
+                            val descFormatted = if (waktuPanggang != null && waktuPanggang > 0) {
+                                val porsiStr = if (!porsi.isNullOrEmpty()) " • $porsi" else ""
+                                val descSuffix = if (deskripsiRaw.isNotEmpty()) " • $deskripsiRaw" else ""
+                                "⏱️ ${waktuPanggang}m$porsiStr$descSuffix"
+                            } else {
+                                deskripsiRaw
+                            }
 
                             hasil.add(
                                 ResepModel(
                                     id = item.resep_id,
                                     judul = judul,
-                                    deskripsi = deskripsi,
-                                    gambar = if (uri == null) R.drawable.dubai else null,
+                                    deskripsi = descFormatted,
+                                    gambar = if (uri == null) dapatkanGambarResepSesuai(judul) else null,
                                     imageUri = uri,
                                     fotoUrl = foto,
                                     isFavorite = true,
-                                    isDisukai = true
+                                    isDisukai = true,
+                                    tentang = deskripsiRaw,
+                                    waktuPanggang = waktuPanggang,
+                                    porsi = porsi
                                 )
                             )
                         }
@@ -1010,10 +1247,50 @@ object BakeryStorageManager {
                 val currentUserId = dapatkanUserId(context)
                 SupabaseClient.instance.from("notifikasi").select {
                     filter { eq("user_id", currentUserId) }
+                    order("id", Order.DESCENDING)
                 }.decodeList<NotifikasiSupabase>()
             } catch (e: Exception) {
                 Log.e("SUPABASE_NOTIF", "Gagal memuat notifikasi: ${e.message}")
                 emptyList()
+            }
+        }
+    }
+
+    suspend fun tandaiSemuaNotifikasiDibaca(context: Context? = null): Boolean {
+        return withContext(Dispatchers.IO) {
+            try {
+                val currentUserId = dapatkanUserId(context)
+                val updateData = buildJsonObject {
+                    put("is_read", true)
+                }
+                SupabaseClient.instance.from("notifikasi").update(updateData) {
+                    filter { eq("user_id", currentUserId) }
+                }
+                Log.d("SUPABASE_NOTIF", "Semua notifikasi user $currentUserId ditandai sudah dibaca")
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SUPABASE_NOTIF", "Gagal tandai semua notifikasi dibaca: ${e.message}")
+                false
+            }
+        }
+    }
+
+    suspend fun hapusSemuaNotifikasi(context: Context? = null): Boolean {
+        return withContext(Dispatchers.IO) {
+            try {
+                val currentUserId = dapatkanUserId(context)
+                SupabaseClient.instance.from("notifikasi").delete {
+                    filter { eq("user_id", currentUserId) }
+                }
+                Log.d("SUPABASE_NOTIF", "Semua notifikasi user $currentUserId dihapus")
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SUPABASE_NOTIF", "Gagal hapus semua notifikasi: ${e.message}")
+                false
             }
         }
     }
@@ -1162,8 +1439,121 @@ object BakeryStorageManager {
     suspend fun hapusDraftResepAdmin(draftId: String?, draftJudul: String? = null): Boolean = hapusDraftResep(draftId, draftJudul)
 
     // =========================================================================
-    // 13. SINKRONISASI RESEP UTAMA UNTUK BERANDA (TABEL: resep)
+    // 13. SINKRONISASI RESEP UTAMA UNTUK BERANDA & DETAIL (TABEL: resep)
     // =========================================================================
+    suspend fun ambilDetailResepDariSupabase(resepId: Long): Pair<ResepSupabase, String?>? {
+        return withContext(Dispatchers.IO) {
+            try {
+                val rows = SupabaseClient.instance.from("resep").select {
+                    filter { eq("id", resepId) }
+                    limit(1)
+                }.decodeList<JsonObject>()
+                val item = rows.firstOrNull() ?: return@withContext null
+
+                val userId = item.strOrNull("user_id") ?: ""
+                val judul = item.strOrNull("judul") ?: ""
+                val resep = ResepSupabase(
+                    id = item["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+                    user_id = userId,
+                    kategori_id = item["kategori_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+                    judul = judul,
+                    deskripsi = item.strOrNull("deskripsi"),
+                    gambar = item.strOrNull("gambar")
+                        ?: item.strOrNull("foto_url")
+                        ?: item.strOrNull("gambar_url"),
+                    waktu_panggang = item["waktu_panggang"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+                    porsi = item.strOrNull("porsi"),
+                    status = item.strOrNull("status"),
+                    bahan_utama = item.strOrNull("bahan_utama"),
+                    takaran_gram = item.strOrNull("takaran_gram"),
+                    takaran_sendok = item.strOrNull("takaran_sendok"),
+                    bahan_pengganti = item.strOrNull("bahan_pengganti"),
+                    langkah_memasak = item.strOrNull("langkah_memasak"),
+                    timer_id = item["timer_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+                    created_at = item.strOrNull("created_at"),
+                    updated_at = item.strOrNull("updated_at")
+                )
+
+                var authorName: String? = null
+                if (userId.isNotEmpty()) {
+                    try {
+                        val userRows = SupabaseClient.instance.from("users")
+                            .select(Columns.list("nama_lengkap", "username")) {
+                                filter { eq("id", userId) }
+                                limit(1)
+                            }.decodeList<JsonObject>()
+                        val u = userRows.firstOrNull()
+                        authorName = u?.strOrNull("nama_lengkap") ?: u?.strOrNull("username")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+
+                Pair(resep, authorName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SUPABASE_DETAIL", "Gagal ambil detail resep #$resepId: ${e.message}")
+                null
+            }
+        }
+    }
+
+    suspend fun ambilStatistikProfil(userId: String): Pair<Int, Int> {
+        return withContext(Dispatchers.IO) {
+            coroutineScope {
+                val uploadedDeferred = async {
+                    try {
+                        val rows = SupabaseClient.instance.from("resep")
+                            .select(Columns.list("id", "status")) {
+                                filter { eq("user_id", userId) }
+                            }.decodeList<JsonObject>()
+                        rows.count {
+                            val st = it.strOrNull("status")
+                            !st.equals("draft", ignoreCase = true)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        0
+                    }
+                }
+                val draftDeferred = async {
+                    var totalDraft = 0
+                    try {
+                        val dResep = SupabaseClient.instance.from("draft_resep")
+                            .select(Columns.list("id")) {
+                                filter { eq("user_id", userId) }
+                            }.decodeList<JsonObject>()
+                        totalDraft += dResep.size
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        try {
+                            val dAdmin = SupabaseClient.instance.from("draft_resep_admin")
+                                .select(Columns.list("id")) {
+                                    filter { eq("user_id", userId) }
+                                }.decodeList<JsonObject>()
+                            totalDraft += dAdmin.size
+                        } catch (_: Exception) {}
+                    }
+                    try {
+                        val dPost = SupabaseClient.instance.from("draft_postingan_user")
+                            .select(Columns.list("id")) {
+                                filter { eq("user_id", userId) }
+                            }.decodeList<JsonObject>()
+                        totalDraft += dPost.size
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {}
+                    totalDraft
+                }
+                Pair(uploadedDeferred.await(), draftDeferred.await())
+            }
+        }
+    }
+
     suspend fun ambilResepBerandaDariSupabase(): List<ResepModel> {
         return withContext(Dispatchers.IO) {
             val hasil = mutableListOf<ResepModel>()
@@ -1175,26 +1565,27 @@ object BakeryStorageManager {
                     .decodeList<JsonObject>()
 
                 for (item in listData) {
-                    val status = item["status"]?.jsonPrimitive?.content
+                    val status = item.strOrNull("status")
                     if (status != null && (status.equals("draft", ignoreCase = true) || status.equals("hidden", ignoreCase = true))) continue
 
-                    val idVal = item["id"]?.jsonPrimitive?.content?.toLongOrNull() ?: continue
-                    val judul = item["judul"]?.jsonPrimitive?.content ?: continue
-                    val deskripsi = item["deskripsi"]?.jsonPrimitive?.content ?: "Resep olahan lezat kreasi baker."
-                    val waktuPanggang = item["waktu_panggang"]?.jsonPrimitive?.content
-                    val porsi = item["porsi"]?.jsonPrimitive?.content
-                    val foto = item["gambar"]?.jsonPrimitive?.content
-                        ?: item["foto_url"]?.jsonPrimitive?.content
-                        ?: item["gambar_url"]?.jsonPrimitive?.content
+                    val idVal = item["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: continue
+                    val judul = item.strOrNull("judul") ?: continue
+                    val deskripsiRaw = item.strOrNull("deskripsi") ?: ""
+                    val waktuPanggangInt = item["waktu_panggang"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                    val porsi = item.strOrNull("porsi")
+                    val foto = item.strOrNull("gambar")
+                        ?: item.strOrNull("foto_url")
+                        ?: item.strOrNull("gambar_url")
                     val uri = if (!foto.isNullOrEmpty()) {
                         try { Uri.parse(foto) } catch (e: Exception) { null }
                     } else null
 
-                    val descFormatted = if (!waktuPanggang.isNullOrEmpty() && waktuPanggang != "0" && waktuPanggang != "null") {
-                        val porsiStr = if (!porsi.isNullOrEmpty() && porsi != "null") " • $porsi" else ""
-                        "⏱️ ${waktuPanggang}m$porsiStr • $deskripsi"
+                    val descFormatted = if (waktuPanggangInt != null && waktuPanggangInt > 0) {
+                        val porsiStr = if (!porsi.isNullOrEmpty()) " • $porsi" else ""
+                        val descSuffix = if (deskripsiRaw.isNotEmpty()) " • $deskripsiRaw" else ""
+                        "⏱️ ${waktuPanggangInt}m$porsiStr$descSuffix"
                     } else {
-                        deskripsi
+                        deskripsiRaw
                     }
 
                     hasil.add(
@@ -1204,7 +1595,10 @@ object BakeryStorageManager {
                             deskripsi = descFormatted,
                             gambar = if (uri == null) dapatkanGambarResepSesuai(judul) else null,
                             imageUri = uri,
-                            fotoUrl = foto
+                            fotoUrl = foto,
+                            tentang = deskripsiRaw,
+                            waktuPanggang = waktuPanggangInt,
+                            porsi = porsi
                         )
                     )
                 }
@@ -1221,7 +1615,31 @@ object BakeryStorageManager {
     suspend fun ambilSemuaKontenModerasi(): List<KontenModerasi> {
         return withContext(Dispatchers.IO) {
             coroutineScope {
-                // Jalankan 3 query tabel secara paralel dengan kolom spesifik
+                val usersDeferred = async {
+                    val map = HashMap<String, UserModerasi>()
+                    try {
+                        val userRows = SupabaseClient.instance.from("users")
+                            .select(Columns.list("id", "username", "nama_lengkap", "email", "role"))
+                            .decodeList<JsonObject>()
+                        for (u in userRows) {
+                            val id = u.strOrNull("id") ?: continue
+                            map[id] = UserModerasi(
+                                id = id,
+                                username = u.strOrNull("username") ?: "",
+                                namaLengkap = u.strOrNull("nama_lengkap"),
+                                email = u.strOrNull("email") ?: "",
+                                role = u.strOrNull("role") ?: "user"
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("SUPABASE_MODERASI", "Gagal ambil users untuk info pemilik: ${e.message}")
+                    }
+                    map
+                }
+
+                // Jalankan 3 query tabel konten secara paralel dengan kolom spesifik
                 val resepDeferred = async {
                     val resepList = mutableListOf<KontenModerasi>()
                     try {
@@ -1230,12 +1648,11 @@ object BakeryStorageManager {
                             .decodeList<JsonObject>()
                         for (r in resepRows) {
                             val idVal = r["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                            val judul = r["judul"]?.jsonPrimitive?.contentOrNull ?: "Resep #${idVal ?: 0}"
-                            val deskripsi = r["deskripsi"]?.jsonPrimitive?.contentOrNull ?: ""
-                            val statusRaw = r["status"]?.jsonPrimitive?.contentOrNull
-                            val status = if (statusRaw.isNullOrEmpty() || statusRaw == "null") "published" else statusRaw
-                            val userId = r["user_id"]?.jsonPrimitive?.contentOrNull
-                            val createdAt = r["created_at"]?.jsonPrimitive?.contentOrNull
+                            val judul = r.strOrNull("judul") ?: "Resep #${idVal ?: 0}"
+                            val deskripsi = r.strOrNull("deskripsi") ?: ""
+                            val status = r.strOrNull("status") ?: "published"
+                            val userId = r.strOrNull("user_id")
+                            val createdAt = r.strOrNull("created_at")
 
                             resepList.add(
                                 KontenModerasi(
@@ -1266,9 +1683,9 @@ object BakeryStorageManager {
                             .decodeList<JsonObject>()
                         for (p in postRows) {
                             val idVal = p["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                            val caption = p["caption"]?.jsonPrimitive?.contentOrNull ?: "(Postingan tanpa teks)"
-                            val userId = p["user_id"]?.jsonPrimitive?.contentOrNull
-                            val createdAt = p["created_at"]?.jsonPrimitive?.contentOrNull
+                            val caption = p.strOrNull("caption") ?: "(Postingan tanpa teks)"
+                            val userId = p.strOrNull("user_id")
+                            val createdAt = p.strOrNull("created_at")
 
                             postList.add(
                                 KontenModerasi(
@@ -1299,10 +1716,10 @@ object BakeryStorageManager {
                             .decodeList<JsonObject>()
                         for (k in komenRows) {
                             val idVal = k["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                            val resepId = k["resep_id"]?.jsonPrimitive?.contentOrNull ?: "?"
-                            val isi = k["isi_komentar"]?.jsonPrimitive?.contentOrNull ?: ""
-                            val userId = k["user_id"]?.jsonPrimitive?.contentOrNull
-                            val createdAt = k["created_at"]?.jsonPrimitive?.contentOrNull
+                            val resepId = k.strOrNull("resep_id") ?: "?"
+                            val isi = k.strOrNull("isi_komentar") ?: ""
+                            val userId = k.strOrNull("user_id")
+                            val createdAt = k.strOrNull("created_at")
 
                             komenList.add(
                                 KontenModerasi(
@@ -1325,11 +1742,25 @@ object BakeryStorageManager {
                     komenList
                 }
 
-                val list = mutableListOf<KontenModerasi>()
-                list.addAll(resepDeferred.await())
-                list.addAll(postDeferred.await())
-                list.addAll(komenDeferred.await())
-                list.reversed()
+                val usersMap = usersDeferred.await()
+                val rawList = mutableListOf<KontenModerasi>()
+                rawList.addAll(resepDeferred.await())
+                rawList.addAll(postDeferred.await())
+                rawList.addAll(komenDeferred.await())
+
+                rawList.map { item ->
+                    val owner = item.userId?.let { usersMap[it] }
+                    if (owner != null) {
+                        item.copy(
+                            ownerUsername = owner.username.ifEmpty { null },
+                            ownerNamaLengkap = owner.namaLengkap,
+                            ownerEmail = owner.email.ifEmpty { null },
+                            ownerRole = owner.role
+                        )
+                    } else {
+                        item
+                    }
+                }.reversed()
             }
         }
     }
@@ -1355,52 +1786,62 @@ object BakeryStorageManager {
         }
     }
 
+    private suspend fun hapusByFilter(table: String, column: String, value: Long) {
+        try {
+            SupabaseClient.instance.from(table).delete {
+                filter { eq(column, value) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d("SUPABASE_CASCADE", "Catatan hapus $table ($column=$value): ${e.message}")
+        }
+    }
+
+    private suspend fun hapusByFilterStr(table: String, column: String, value: String) {
+        try {
+            SupabaseClient.instance.from(table).delete {
+                filter { eq(column, value) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d("SUPABASE_CASCADE", "Catatan hapus $table ($column=$value): ${e.message}")
+        }
+    }
+
+    private suspend fun hapusRelasiDanResep(resepId: Long) = coroutineScope {
+        val childTables = listOf(
+            "bahan_resep",
+            "langkah_resep",
+            "suka",
+            "resep_disukai",
+            "komentar",
+            "timer_resep",
+            "favorit"
+        )
+        val jobs = childTables.map { tbl ->
+            async { hapusByFilter(tbl, "resep_id", resepId) }
+        }
+        jobs.forEach { it.await() }
+
+        SupabaseClient.instance.from("resep").delete {
+            filter { eq("id", resepId) }
+        }
+    }
+
     suspend fun hapusKontenModerasi(tipe: String, rawId: Long?): Boolean {
         return withContext(Dispatchers.IO) {
             val targetId = rawId ?: return@withContext false
             try {
                 when (tipe) {
                     "RESEP" -> {
-                        // Hapus bahan dan langkah terkait secara paralel terlebih dahulu
-                        coroutineScope {
-                            val bJob = async {
-                                try {
-                                    SupabaseClient.instance.from("bahan_resep").delete {
-                                        filter { eq("resep_id", targetId) }
-                                    }
-                                } catch (e: CancellationException) { throw e } catch (_: Exception) {}
-                            }
-                            val lJob = async {
-                                try {
-                                    SupabaseClient.instance.from("langkah_resep").delete {
-                                        filter { eq("resep_id", targetId) }
-                                    }
-                                } catch (e: CancellationException) { throw e } catch (_: Exception) {}
-                            }
-                            bJob.await()
-                            lJob.await()
-                        }
-
-                        SupabaseClient.instance.from("resep").delete {
-                            filter { eq("id", targetId) }
-                        }
+                        hapusRelasiDanResep(targetId)
                     }
                     "POSTINGAN" -> {
                         coroutineScope {
-                            val sJob = async {
-                                try {
-                                    SupabaseClient.instance.from("suka").delete {
-                                        filter { eq("resep_id", targetId) }
-                                    }
-                                } catch (e: CancellationException) { throw e } catch (_: Exception) {}
-                            }
-                            val kJob = async {
-                                try {
-                                    SupabaseClient.instance.from("komentar").delete {
-                                        filter { eq("resep_id", targetId) }
-                                    }
-                                } catch (e: CancellationException) { throw e } catch (_: Exception) {}
-                            }
+                            val sJob = async { hapusByFilter("suka", "resep_id", targetId) }
+                            val kJob = async { hapusByFilter("komentar", "resep_id", targetId) }
                             sJob.await()
                             kJob.await()
                         }
@@ -1417,6 +1858,8 @@ object BakeryStorageManager {
                 }
                 Log.d("SUPABASE_MODERASI", "Berhasil hapus konten $tipe #$targetId")
                 true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("SUPABASE_MODERASI", "Gagal hapus konten $tipe #$targetId: ${e.message}")
                 false
@@ -1433,12 +1876,12 @@ object BakeryStorageManager {
             try {
                 val userRows = SupabaseClient.instance.from("users").select().decodeList<JsonObject>()
                 for (u in userRows) {
-                    val id = u["id"]?.jsonPrimitive?.content ?: continue
-                    val username = u["username"]?.jsonPrimitive?.content ?: ""
-                    val namaLengkap = u["nama_lengkap"]?.jsonPrimitive?.content
-                    val email = u["email"]?.jsonPrimitive?.content ?: ""
-                    val role = u["role"]?.jsonPrimitive?.content ?: "user"
-                    val foto = u["foto_profil"]?.jsonPrimitive?.content
+                    val id = u.strOrNull("id") ?: continue
+                    val username = u.strOrNull("username") ?: ""
+                    val namaLengkap = u.strOrNull("nama_lengkap")
+                    val email = u.strOrNull("email") ?: ""
+                    val role = u.strOrNull("role") ?: "user"
+                    val foto = u.strOrNull("foto_profil")
 
                     list.add(
                         UserModerasi(
@@ -1472,6 +1915,64 @@ object BakeryStorageManager {
                 true
             } catch (e: Exception) {
                 Log.e("SUPABASE_MODERASI", "Gagal ubah status user $userId: ${e.message}")
+                false
+            }
+        }
+    }
+
+    suspend fun hapusUserModerasi(userId: String): Boolean {
+        return withContext(Dispatchers.IO) {
+            try {
+                // 1. Ambil semua resep milik user lalu hapus beserta relasi anak (tanpa orphan)
+                val userResepRows = try {
+                    SupabaseClient.instance.from("resep")
+                        .select(Columns.list("id")) {
+                            filter { eq("user_id", userId) }
+                        }.decodeList<JsonObject>()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                for (row in userResepRows) {
+                    val resepId = row["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: continue
+                    try {
+                        hapusRelasiDanResep(resepId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {}
+                }
+
+                // 2. Hapus relasi user di tabel lainnya secara paralel
+                coroutineScope {
+                    val tables = listOf(
+                        "suka",
+                        "resep_disukai",
+                        "favorit",
+                        "timer_resep",
+                        "komentar",
+                        "notifikasi",
+                        "draft_resep",
+                        "draft_resep_admin",
+                        "draft_postingan_user",
+                        "postingan_users"
+                    )
+                    val jobs = tables.map { tbl ->
+                        async { hapusByFilterStr(tbl, "user_id", userId) }
+                    }
+                    jobs.forEach { it.await() }
+                }
+
+                // 3. Hapus akun dari tabel users
+                SupabaseClient.instance.from("users").delete {
+                    filter { eq("id", userId) }
+                }
+                Log.d("SUPABASE_MODERASI", "Berhasil menghapus user $userId beserta seluruh relasi datanya")
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SUPABASE_MODERASI", "Gagal menghapus user $userId: ${e.message}")
                 false
             }
         }

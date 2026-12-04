@@ -1,17 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scrollUnggah"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#FFF8F6"
-    android:fillViewport="true">
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:isScrollContainer="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="20dp"
-        android:paddingBottom="40dp">
+        android:paddingStart="20dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="96dp">
 
         <!-- Header Judul Halaman -->
         <LinearLayout
@@ -320,7 +325,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Takaran Gram (Sejajar Per Baris)"
+                android:text="Takaran Gram (Wajib sejajar jika Bahan Utama diisi) *"
                 android:textColor="#802C3E"
                 android:textSize="13sp"
                 android:textStyle="bold"

@@ -31,24 +31,45 @@
                 android:scaleType="centerCrop"
                 android:src="@drawable/no_bake_pumpkin_cheesecake_bars" />
 
-            <!-- Tombol Love Bulat (Pojok Kanan Atas) -->
+            <!-- Tombol Love + Counter Bulat (Pojok Kanan Atas) -->
             <com.google.android.material.card.MaterialCardView
-                android:layout_width="30dp"
+                android:id="@+id/cardLikeBadge"
+                android:layout_width="wrap_content"
                 android:layout_height="30dp"
                 android:layout_gravity="top|end"
                 android:layout_margin="8dp"
-                app:cardBackgroundColor="#FFFFFF"
+                android:clickable="true"
+                android:focusable="true"
+                app:cardBackgroundColor="#F5FFFFFF"
                 app:cardCornerRadius="15dp"
-                app:cardElevation="2dp"
-                app:strokeWidth="0dp">
+                app:cardElevation="3dp"
+                app:strokeColor="#EED5CE"
+                app:strokeWidth="1dp">
 
-                <ImageView
-                    android:id="@+id/btnFavorite"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_heart_filled"
-                    app:tint="#8C7A6B" />
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="9dp">
+
+                    <ImageView
+                        android:id="@+id/btnFavorite"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:src="@drawable/ic_heart_outline"
+                        app:tint="#802C3E" />
+
+                    <TextView
+                        android:id="@+id/tvLikeCountCard"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="0"
+                        android:textColor="#3E2723"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
         </FrameLayout>

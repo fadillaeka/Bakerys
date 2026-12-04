@@ -44,14 +44,30 @@ class MainActivity : AppCompatActivity() {
         // Fragment container: padding atas = status bar, padding bawah = max(tinggi keyboard, tinggi BottomNavigationView)
         // Sehingga konten selalu di bawah status bar, di atas navbar saat keyboard tutup, dan di atas keyboard saat keyboard buka
         val fragmentContainer = findViewById<View>(R.id.fragment_container)
+        var lastVisibleKeyboardHeight = 0
         ViewCompat.setOnApplyWindowInsetsListener(fragmentContainer) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val imeHeight = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             val fallbackBottomNav = (80 * resources.displayMetrics.density).toInt() + systemBars.bottom
             val bottomNavHeight = if (bottomNav.height > 0) bottomNav.height else fallbackBottomNav
-            val paddingBottom = maxOf(imeHeight, bottomNavHeight)
+            val paddingBottom = maxOf(imeHeight, lastVisibleKeyboardHeight, bottomNavHeight)
             v.setPadding(0, systemBars.top, 0, paddingBottom)
             insets
+        }
+
+        // Fallback deteksi keyboard via visible display frame untuk API 29 agar tombol form tetap terjangkau saat IME terbuka
+        window.decorView.viewTreeObserver.addOnGlobalLayoutListener {
+            val rect = android.graphics.Rect()
+            window.decorView.getWindowVisibleDisplayFrame(rect)
+            val screenHeight = window.decorView.rootView.height
+            if (screenHeight > 0) {
+                val keypadHeight = screenHeight - rect.bottom
+                val detected = if (keypadHeight > screenHeight * 0.15) keypadHeight else 0
+                if (detected != lastVisibleKeyboardHeight) {
+                    lastVisibleKeyboardHeight = detected
+                    ViewCompat.requestApplyInsets(fragmentContainer)
+                }
+            }
         }
 
         // Pastikan insets diterapkan ulang setelah bottomNav selesai diukur tingginya

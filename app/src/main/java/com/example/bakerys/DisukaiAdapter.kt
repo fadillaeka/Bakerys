@@ -9,6 +9,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
 class DisukaiAdapter(
     private val listDisukai: MutableList<ResepModel>,
     private val onItemClick: (ResepModel) -> Unit
@@ -81,7 +85,10 @@ class DisukaiAdapter(
                 listDisukai.removeAt(currentPosition)
                 BakeryStorageManager.simpanDaftarDisukai(holder.itemView.context, listDisukai)
                 val targetId = removedItem.id ?: 11L
-                BakeryStorageManager.simpanResepDisukaiKeSupabase(holder.itemView.context, targetId, false)
+                val ctx = holder.itemView.context
+                CoroutineScope(Dispatchers.IO).launch {
+                    BakeryStorageManager.toggleSukaResep(ctx, targetId, false)
+                }
                 notifyItemRemoved(currentPosition)
                 notifyItemRangeChanged(currentPosition, listDisukai.size - currentPosition)
 

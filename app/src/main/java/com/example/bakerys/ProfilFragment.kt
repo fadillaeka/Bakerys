@@ -241,6 +241,13 @@ class ProfilFragment : Fragment() {
                     binding.tvBioUser.text = bioText
                 }
 
+                // Sinkronkan jumlah resep terunggah & draft aktual dari Supabase
+                val (uploadedCount, draftCount) = BakeryStorageManager.ambilStatistikProfil(userId)
+                if (_binding != null) {
+                    binding.tvJumlahTerunggah.text = uploadedCount.toString()
+                    binding.tvJumlahDraft.text = draftCount.toString()
+                }
+
             } catch (e: Exception) {
                 android.util.Log.e("BAKERYS_DEBUG", "Error load profil: ${e.message}")
             }
