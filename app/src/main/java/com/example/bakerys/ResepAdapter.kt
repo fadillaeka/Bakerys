@@ -25,6 +25,8 @@ import kotlinx.serialization.InternalSerializationApi
 class ResepAdapter(private val listResep: List<ResepModel>) :
     RecyclerView.Adapter<ResepAdapter.ViewHolder>() {
 
+    private val inFlightLikeKeys = HashSet<String>()
+
     class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val imgKue: ImageView? = itemView.findViewById(R.id.imgKue)
         val btnFavorite: ImageView? = itemView.findViewById(R.id.btnFavorite)
@@ -97,6 +99,9 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
 
         // --- AKSI KLIK TOMBOL FAVORIT / LIKE (SINKRON TABEL: suka & resep_disukai) ---
         val likeClickListener = View.OnClickListener {
+            val likeKey = item.id?.toString() ?: item.judul.trim().lowercase()
+            if (!inFlightLikeKeys.add(likeKey)) return@OnClickListener
+
             holder.btnFavorite?.let { animasiMembal(it) }
             val nextLiked = !item.isFavorite
             item.isFavorite = nextLiked
@@ -113,7 +118,7 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
                 Toast.makeText(context, "${item.judul} ditambahkan ke Disukai", Toast.LENGTH_SHORT).show()
             } else {
                 DisukaiFragment.daftarResepDisukai.removeAll {
-                    it.judul.equals(item.judul, ignoreCase = true) || (it.id != null && it.id == item.id)
+                    it.judul.equals(item.judul, ignoreCase = true) || (item.id != null && it.id == item.id)
                 }
                 Toast.makeText(context, "${item.judul} dihapus dari Disukai", Toast.LENGTH_SHORT).show()
             }
@@ -122,20 +127,32 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
             updateLikeDisplay(holder, item)
 
             CoroutineScope(Dispatchers.IO).launch {
-                val resepId = item.id ?: BakeryStorageManager.cariAtauBuatResep(
-                    judul = item.judul,
-                    deskripsi = item.tentang,
-                    gambarUrl = item.fotoUrl,
-                    context = context
-                )
-                val result = BakeryStorageManager.toggleSukaResep(context, resepId, nextLiked)
-                result.onSuccess { serverCount ->
-                    val resolvedCount = if (nextLiked && serverCount <= 0) 1 else serverCount
-                    item.likeCount = resolvedCount
-                    (context as? Activity)?.runOnUiThread {
-                        if (holder.adapterPosition != RecyclerView.NO_POSITION) {
-                            holder.tvLikeCountCard?.text = resolvedCount.toString()
+                try {
+                    val resepId = item.id ?: BakeryStorageManager.cariAtauBuatResep(
+                        judul = item.judul,
+                        deskripsi = item.tentang,
+                        gambarUrl = item.fotoUrl,
+                        context = context
+                    )?.also { item.id = it }
+
+                    if (resepId == null || resepId <= 0L) return@launch
+
+                    val result = BakeryStorageManager.toggleSukaResep(context, resepId, nextLiked)
+                    result.onSuccess { serverCount ->
+                        val resolvedCount = if (nextLiked && serverCount <= 0) 1 else serverCount
+                        item.likeCount = resolvedCount
+                        (context as? Activity)?.runOnUiThread {
+                            val pos = holder.adapterPosition
+                            if (pos != RecyclerView.NO_POSITION && listResep.getOrNull(pos) === item) {
+                                holder.tvLikeCountCard?.text = resolvedCount.toString()
+                            }
                         }
+                    }
+                } finally {
+                    (context as? Activity)?.runOnUiThread {
+                        inFlightLikeKeys.remove(likeKey)
+                    } ?: run {
+                        inFlightLikeKeys.remove(likeKey)
                     }
                 }
             }

@@ -490,9 +490,10 @@ class UnggahFragment : Fragment() {
 
                     // Hapus draft resep dari database Supabase jika berasal dari draft atau ada draft yang sama
                     try {
-                        BakeryStorageManager.hapusDraftResep(draftResepIdEdit, draftResepJudulAsal ?: judul)
+                        val ctx = requireContext()
+                        BakeryStorageManager.hapusDraftResep(draftResepIdEdit, draftResepJudulAsal ?: judul, ctx)
                         if (draftResepJudulAsal != null && !draftResepJudulAsal.equals(judul, ignoreCase = true)) {
-                            BakeryStorageManager.hapusDraftResep(null, judul)
+                            BakeryStorageManager.hapusDraftResep(null, judul, ctx)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -500,7 +501,7 @@ class UnggahFragment : Fragment() {
                         Log.e("UNGGAH_RESEP", "Gagal hapus draft resep setelah publikasi: ${e.message}")
                     }
 
-                    NotifikasiBottomSheet.tambahNotif("Resep '${judul}' berhasil dipublikasikan ke Beranda!")
+                    NotifikasiBottomSheet.tambahNotif("Resep '${judul}' berhasil dipublikasikan ke Beranda!", requireContext())
                     Toast.makeText(requireContext(), "Resep berhasil dipublikasikan!", Toast.LENGTH_SHORT).show()
                     resetFormResep()
 
@@ -563,13 +564,22 @@ class UnggahFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 resepCompressJob?.join()
+                val ctx = requireContext()
+                // Jika sedang mengedit draft yang sudah ada, hapus draft lama agar tidak duplikat
+                if (draftResepIdEdit != null || !draftResepJudulAsal.isNullOrBlank()) {
+                    try {
+                        BakeryStorageManager.hapusDraftResep(draftResepIdEdit, draftResepJudulAsal, ctx)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {}
+                }
                 val finalDraft = draft.copy(gambar = resepImageUri?.toString())
                 val berhasil = BakeryStorageManager.simpanDraftResep(finalDraft)
                 if (berhasil) {
-                    Toast.makeText(requireContext(), "Draft resep berhasil disimpan!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Draft resep berhasil disimpan!", Toast.LENGTH_SHORT).show()
                     resetFormResep()
                 } else {
-                    Toast.makeText(requireContext(), "Gagal menyimpan draft resep.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Gagal menyimpan draft resep.", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -589,6 +599,10 @@ class UnggahFragment : Fragment() {
         draftResepIdEdit = null
         draftResepJudulAsal = null
         pendingDraftKategoriId = null
+        etJudulResep.error = null
+        etBahanUtama.error = null
+        etTakaranGram.error = null
+        etLangkahMemasak.error = null
         etJudulResep.setText("")
         etWaktuPanggang.setText("")
         etPorsiResep.setText("")
@@ -601,6 +615,7 @@ class UnggahFragment : Fragment() {
         resepImageUri = null
         ivPreviewFotoResep.setImageResource(android.R.drawable.ic_menu_camera)
         ivPreviewFotoResep.scaleType = ImageView.ScaleType.CENTER
+        ivPreviewFotoResep.imageTintList = ColorStateList.valueOf(Color.parseColor("#802C3E"))
         spinnerKategoriResep.setSelection(0)
     }
 
@@ -681,7 +696,7 @@ class UnggahFragment : Fragment() {
                                 )
                                 RecipeRepository.recipeList.add(0, postBaru)
 
-                                NotifikasiBottomSheet.tambahNotif("Postingan kamu berhasil dipublikasikan!")
+                                NotifikasiBottomSheet.tambahNotif("Postingan kamu berhasil dipublikasikan!", currentCtx)
                                 Toast.makeText(currentCtx, "Postingan berhasil terbit di Jelajah!", Toast.LENGTH_SHORT).show()
                                 resetFormPostingan()
 
@@ -846,6 +861,7 @@ class UnggahFragment : Fragment() {
     }
 
     private fun resetFormPostingan() {
+        etCaption.error = null
         etCaption.setText("")
         imageUri = null
         draftIdEdit = null
@@ -853,5 +869,6 @@ class UnggahFragment : Fragment() {
         arguments?.clear()
         ivPreviewFoto.setImageResource(android.R.drawable.ic_menu_camera)
         ivPreviewFoto.scaleType = ImageView.ScaleType.CENTER
+        ivPreviewFoto.imageTintList = ColorStateList.valueOf(Color.parseColor("#791E2A"))
     }
 }

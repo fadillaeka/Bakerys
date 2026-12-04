@@ -39,6 +39,7 @@ class TimerDialog : DialogFragment() {
     private var countDownTimer: CountDownTimer? = null
     private var isTimerRunning = false
     private var isUpdatingFieldsProgrammatically = false
+    private var hasUserInteracted = false
 
     // Default 5 menit (bisa diubah bebas oleh user)
     private var startTimeInMillis: Long = 5 * 60 * 1000L
@@ -90,10 +91,10 @@ class TimerDialog : DialogFragment() {
         setInputFields(5, 0)
         updateCountDownText()
 
-        // Sinkronisasi status timer aktif dari Supabase jika ada
+        // Sinkronisasi status timer aktif dari Supabase jika ada (abaikan jika user sudah berinteraksi)
         viewLifecycleOwner.lifecycleScope.launch {
             val savedTimer = BakeryStorageManager.ambilStatusTimerDariSupabase(targetResepId, requireContext())
-            if (savedTimer != null && !isTimerRunning) {
+            if (savedTimer != null && !isTimerRunning && !hasUserInteracted) {
                 if (savedTimer.sisa_detik > 0 && savedTimer.status != "stopped" && savedTimer.status != "finished") {
                     startTimeInMillis = savedTimer.durasi_awal_menit * 60 * 1000L
                     timeLeftInMillis = savedTimer.sisa_detik * 1000L
@@ -122,6 +123,7 @@ class TimerDialog : DialogFragment() {
             override fun onTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 if (isUpdatingFieldsProgrammatically || isTimerRunning) return
+                hasUserInteracted = true
                 val m = etMinutes.text.toString().toLongOrNull() ?: 0L
                 val sec = etSeconds.text.toString().toLongOrNull() ?: 0L
                 startTimeInMillis = (m * 60 + sec) * 1000L
@@ -169,6 +171,7 @@ class TimerDialog : DialogFragment() {
     }
 
     private fun setPresetMinutes(minutes: Long) {
+        hasUserInteracted = true
         stopAlarmSound()
         countDownTimer?.cancel()
         countDownTimer = null
@@ -191,6 +194,7 @@ class TimerDialog : DialogFragment() {
     }
 
     private fun applyCustomTimeFromInput() {
+        hasUserInteracted = true
         val m = etMinutes.text.toString().toLongOrNull() ?: 0L
         val sec = etSeconds.text.toString().toLongOrNull() ?: 0L
 
@@ -234,6 +238,7 @@ class TimerDialog : DialogFragment() {
     }
 
     private fun startTimer() {
+        hasUserInteracted = true
         if (timeLeftInMillis == 0L) {
             val m = etMinutes.text.toString().toLongOrNull() ?: 0L
             val sec = etSeconds.text.toString().toLongOrNull() ?: 0L
@@ -280,6 +285,7 @@ class TimerDialog : DialogFragment() {
     }
 
     private fun pauseTimer() {
+        hasUserInteracted = true
         countDownTimer?.cancel()
         isTimerRunning = false
         btnStart.text = "Lanjutkan"
@@ -290,6 +296,7 @@ class TimerDialog : DialogFragment() {
     }
 
     private fun resetTimer() {
+        hasUserInteracted = true
         stopAlarmSound()
         countDownTimer?.cancel()
         countDownTimer = null

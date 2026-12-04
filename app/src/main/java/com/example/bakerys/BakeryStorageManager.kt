@@ -478,7 +478,7 @@ object BakeryStorageManager {
                 val list = SupabaseClient.instance.from("resep").select {
                     limit(1)
                 }.decodeList<JsonObject>()
-                val firstId = list.firstOrNull()?.get("id")?.jsonPrimitive?.content?.toLongOrNull()
+                val firstId = list.firstOrNull()?.get("id")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                 if (firstId != null && firstId > 0) {
                     Log.d("SUPABASE_KOMENTAR", "Menggunakan resepId valid dari database: #$firstId")
                     return@withContext firstId
@@ -502,8 +502,8 @@ object BakeryStorageManager {
                 }.decodeList<JsonObject>()
 
                 for ((idx, k) in listKomen.withIndex()) {
-                    val isi = k["isi_komentar"]?.jsonPrimitive?.content ?: continue
-                    val userId = k["user_id"]?.jsonPrimitive?.content
+                    val isi = k.strOrNull("isi_komentar") ?: continue
+                    val userId = k.strOrNull("user_id")
                     var namaUser = "Baker #${idx + 1}"
 
                     if (!userId.isNullOrEmpty()) {
@@ -512,8 +512,8 @@ object BakeryStorageManager {
                                 filter { eq("id", userId) }
                             }.decodeList<JsonObject>().firstOrNull()
 
-                            val uName = userRow?.get("username")?.jsonPrimitive?.content
-                            val nLengkap = userRow?.get("nama_lengkap")?.jsonPrimitive?.content
+                            val uName = userRow?.strOrNull("username")
+                            val nLengkap = userRow?.strOrNull("nama_lengkap")
                             if (!uName.isNullOrEmpty()) {
                                 namaUser = uName
                             } else if (!nLengkap.isNullOrEmpty()) {
@@ -814,15 +814,15 @@ object BakeryStorageManager {
         }
     }
 
-    suspend fun muatResepDisukaiDariSupabase(context: Context? = null): List<ResepModel> {
+    suspend fun muatResepDisukaiDariSupabaseResult(context: Context? = null): Result<List<ResepModel>> {
         return withContext(Dispatchers.IO) {
-            val hasil = mutableListOf<ResepModel>()
             try {
                 val currentUserId = dapatkanUserId(context)
                 val listDisukai = SupabaseClient.instance.from("resep_disukai").select {
                     filter { eq("user_id", currentUserId) }
                 }.decodeList<ResepDisukai>()
 
+                val hasil = mutableListOf<ResepModel>()
                 for (item in listDisukai) {
                     try {
                         val resepRows = SupabaseClient.instance.from("resep").select {
@@ -864,15 +864,34 @@ object BakeryStorageManager {
                                 )
                             )
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e("SUPABASE_DISUKAI", "Gagal muat resep #${item.resep_id}: ${e.message}")
                     }
                 }
+                if (hasil.isNotEmpty()) {
+                    val sukaMap = ambilRingkasanSukaResep(context, hasil.mapNotNull { it.id })
+                    for (i in hasil.indices) {
+                        val rId = hasil[i].id ?: continue
+                        val info = sukaMap[rId]
+                        if (info != null) {
+                            hasil[i] = hasil[i].copy(likeCount = info.first.coerceAtLeast(1))
+                        }
+                    }
+                }
+                Result.success(hasil)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("SUPABASE_DISUKAI", "Gagal muat tabel resep_disukai: ${e.message}")
+                Result.failure(e)
             }
-            hasil
         }
+    }
+
+    suspend fun muatResepDisukaiDariSupabase(context: Context? = null): List<ResepModel> {
+        return muatResepDisukaiDariSupabaseResult(context).getOrElse { emptyList() }
     }
 
     suspend fun ambilDaftarIdResepDisukai(context: Context? = null): Set<Long> {
@@ -894,15 +913,17 @@ object BakeryStorageManager {
         deskripsi: String,
         gambarUrl: String? = null,
         context: Context? = null
-    ): Long {
+    ): Long? {
         return withContext(Dispatchers.IO) {
             try {
+                if (judul.isBlank()) return@withContext null
                 val existing = SupabaseClient.instance.from("resep").select {
                     filter { eq("judul", judul) }
+                    limit(1)
                 }.decodeList<JsonObject>()
 
                 if (existing.isNotEmpty()) {
-                    val idVal = existing.first()["id"]?.jsonPrimitive?.content?.toLongOrNull()
+                    val idVal = existing.first()["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                     if (idVal != null && idVal > 0) return@withContext idVal
                 }
 
@@ -918,10 +939,12 @@ object BakeryStorageManager {
                     select()
                 }.decodeList<JsonObject>()
 
-                inserted.firstOrNull()?.get("id")?.jsonPrimitive?.content?.toLongOrNull() ?: 11L
+                inserted.firstOrNull()?.get("id")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("SUPABASE_RESEP", "Gagal cari/buat resep: ${e.message}")
-                11L
+                null
             }
         }
     }
@@ -934,10 +957,14 @@ object BakeryStorageManager {
                     put("id", item.id ?: 0L)
                     put("judul", item.judul)
                     put("deskripsi", item.deskripsi)
-                    put("gambar", item.gambar ?: R.drawable.dubai)
+                    put("gambar", item.gambar ?: 0)
                     put("imageUri", item.imageUri?.toString() ?: "")
                     put("fotoUrl", item.fotoUrl ?: "")
                     put("isFavorite", item.isFavorite)
+                    put("tentang", item.tentang)
+                    put("waktuPanggang", item.waktuPanggang ?: 0)
+                    put("porsi", item.porsi ?: "")
+                    put("likeCount", item.likeCount)
                 }
                 jsonArray.put(obj)
             }
@@ -962,21 +989,29 @@ object BakeryStorageManager {
                 val idVal = obj.optLong("id", 0L)
                 val judul = obj.optString("judul")
                 val deskripsi = obj.optString("deskripsi")
-                val gambar = obj.optInt("gambar", R.drawable.dubai)
+                val gambarRaw = obj.optInt("gambar", 0)
                 val uriStr = obj.optString("imageUri")
                 val fotoUrlStr = obj.optString("fotoUrl")
                 val uri = if (uriStr.isNotEmpty()) Uri.parse(uriStr) else if (fotoUrlStr.isNotEmpty()) Uri.parse(fotoUrlStr) else null
+                val tentang = obj.optString("tentang", "")
+                val waktuPanggang = obj.optInt("waktuPanggang", 0).let { if (it > 0) it else null }
+                val porsi = obj.optString("porsi", "").ifEmpty { null }
+                val likeCount = obj.optInt("likeCount", 0)
 
                 hasil.add(
                     ResepModel(
                         id = if (idVal > 0) idVal else null,
                         judul = judul,
                         deskripsi = deskripsi,
-                        gambar = gambar,
+                        gambar = if (gambarRaw != 0) gambarRaw else null,
                         imageUri = uri,
                         fotoUrl = fotoUrlStr.ifEmpty { null },
                         isFavorite = true,
-                        isDisukai = true
+                        isDisukai = true,
+                        tentang = tentang,
+                        waktuPanggang = waktuPanggang,
+                        porsi = porsi,
+                        likeCount = likeCount
                     )
                 )
             }
@@ -1213,7 +1248,11 @@ object BakeryStorageManager {
                         eq("user_id", currentUserId)
                         eq("resep_id", resepId)
                     }
-                }.decodeList<TimerResep>().lastOrNull()
+                    order("id", Order.DESCENDING)
+                    limit(1)
+                }.decodeList<TimerResep>().firstOrNull()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("SUPABASE_TIMER", "Gagal ambil timer: ${e.message}")
                 null
@@ -1384,9 +1423,14 @@ object BakeryStorageManager {
 
     suspend fun simpanDraftResepAdmin(draft: DraftResepAdmin): Boolean = simpanDraftResep(draft)
 
-    suspend fun hapusDraftResep(draftId: String?, draftJudul: String? = null): Boolean {
+    suspend fun hapusDraftResep(
+        draftId: String?,
+        draftJudul: String? = null,
+        context: Context? = null
+    ): Boolean {
         return withContext(Dispatchers.IO) {
             var anySuccess = false
+            val currentUserId = if (context != null) dapatkanUserId(context) else null
             // 1. Coba hapus dari draft_resep
             try {
                 if (!draftId.isNullOrEmpty()) {
@@ -1401,7 +1445,10 @@ object BakeryStorageManager {
             try {
                 if (!draftJudul.isNullOrEmpty()) {
                     SupabaseClient.instance.from("draft_resep").delete {
-                        filter { eq("judul", draftJudul) }
+                        filter {
+                            eq("judul", draftJudul)
+                            if (!currentUserId.isNullOrEmpty()) eq("user_id", currentUserId)
+                        }
                     }
                     anySuccess = true
                 }
@@ -1423,7 +1470,10 @@ object BakeryStorageManager {
             try {
                 if (!draftJudul.isNullOrEmpty()) {
                     SupabaseClient.instance.from("draft_resep_admin").delete {
-                        filter { eq("judul", draftJudul) }
+                        filter {
+                            eq("judul", draftJudul)
+                            if (!currentUserId.isNullOrEmpty()) eq("user_id", currentUserId)
+                        }
                     }
                     anySuccess = true
                 }

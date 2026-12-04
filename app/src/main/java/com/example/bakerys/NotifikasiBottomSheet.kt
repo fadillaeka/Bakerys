@@ -31,7 +31,7 @@ class NotifikasiBottomSheet : BottomSheetDialogFragment() {
             if (!listNotif.contains(pesan)) {
                 listNotif.add(0, pesan)
             }
-            if (listNotifModels.none { it.pesan == pesan }) {
+            if (listNotifModels.none { it.pesan == pesan && !it.isRead }) {
                 listNotifModels.add(0, NotifikasiModel(pesan = pesan, isRead = false))
             }
             BakeryStorageManager.simpanNotifikasiKeSupabase(pesan, context)
@@ -115,6 +115,9 @@ class NotifikasiBottomSheet : BottomSheetDialogFragment() {
 
             for (i in listNotifModels.indices) {
                 listNotifModels[i] = listNotifModels[i].copy(isRead = true)
+            }
+            for (i in NotifikasiRepository.daftarNotifikasi.indices) {
+                NotifikasiRepository.daftarNotifikasi[i] = NotifikasiRepository.daftarNotifikasi[i].copy(isRead = true)
             }
             adapter.notifyDataSetChanged()
 

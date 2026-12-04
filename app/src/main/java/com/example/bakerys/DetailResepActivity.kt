@@ -1,3 +1,4 @@
+@file:OptIn(kotlinx.serialization.InternalSerializationApi::class)
 package com.example.bakerys
 
 import android.content.Intent
@@ -113,13 +114,13 @@ class DetailResepActivity : AppCompatActivity() {
         muatStatusLike()
         setupBottomNavigation()
 
-        val targetTimerResepId = if (resepId > 0) resepId else 1L
         binding.btnSetAlarm.setOnClickListener {
+            val targetTimerResepId = if (currentResepId > 0) currentResepId else 1L
             TimerDialog.newInstance(targetTimerResepId).show(supportFragmentManager, "TimerDialog")
         }
 
         binding.btnLihatKomentar.setOnClickListener {
-            val targetCommentResepId = if (resepId > 0) resepId else 1L
+            val targetCommentResepId = if (currentResepId > 0) currentResepId else 1L
             KomentarBottomSheet(mutableListOf(), targetCommentResepId)
                 .show(supportFragmentManager, "KomentarBottomSheet")
         }
@@ -253,18 +254,14 @@ class DetailResepActivity : AppCompatActivity() {
                     }
 
                     // 1. Bahan: prioritas tabel bahan_resep, lalu kolom resep (bahan_utama/takaran/bahan_pengganti)
+                    var usedPreset = false
                     if (listBahanDb.isNotEmpty()) {
                         tampilkanBahanSupabase(listBahanDb)
                     } else if (resepRow != null && !resepRow.bahan_utama.isNullOrBlank()) {
                         val parsedBahan = parseBahanDariKolomResep(resepRow)
                         tampilkanBahanSupabase(parsedBahan)
-                    } else if (resepRow == null && muatPresetKatalogJikaCocok(fallbackJudul)) {
-                        // Hanya pakai preset katalog jika memang tidak ada row database dan judul cocok katalog bawaan
-                        return@coroutineScope
-                    } else if (isBuiltInCatalogTitle(fallbackJudul) && (resepRow?.bahan_utama.isNullOrBlank())) {
-                        // Resep katalog bawaan yang tersimpan di tabel resep tanpa baris bahan_resep
-                        muatPresetKatalogJikaCocok(fallbackJudul)
-                        return@coroutineScope
+                    } else if ((resepRow == null || isBuiltInCatalogTitle(fallbackJudul)) && muatPresetKatalogJikaCocok(fallbackJudul)) {
+                        usedPreset = true
                     } else {
                         setupEmptyIngredientsView()
                         tampilkanBahanPengganti("")
@@ -282,10 +279,10 @@ class DetailResepActivity : AppCompatActivity() {
                             .map { it.trim() }
                             .filter { it.isNotEmpty() }
                         tampilkanDaftarLangkah(lines)
-                    } else if (isBuiltInCatalogTitle(fallbackJudul)) {
+                    } else if (!usedPreset && isBuiltInCatalogTitle(fallbackJudul)) {
                         // Jika katalog bawaan belum memiliki langkah_resep di DB, tampilkan preset katalognya
                         muatPresetKatalogJikaCocok(fallbackJudul)
-                    } else {
+                    } else if (!usedPreset) {
                         tampilkanDaftarLangkah(emptyList())
                     }
                 }
@@ -418,7 +415,17 @@ class DetailResepActivity : AppCompatActivity() {
                             deskripsi = currentTentang,
                             gambarUrl = currentFotoUrl,
                             context = this@DetailResepActivity
-                        ).also { currentResepId = it }
+                        )?.also { currentResepId = it }
+                    }
+
+                    if (resolvedId == null || resolvedId <= 0L) {
+                        syncLocalDisukaiCache(null, nextLiked, nextCount)
+                        Toast.makeText(
+                            this@DetailResepActivity,
+                            "Gagal menyinkronkan like ke server, perubahan disimpan sementara.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@launch
                     }
 
                     // Sinkronkan cache lokal DisukaiFragment & ResepAdapter
@@ -486,9 +493,9 @@ class DetailResepActivity : AppCompatActivity() {
         }
     }
 
-    private fun syncLocalDisukaiCache(resepId: Long, liked: Boolean, count: Int) {
+    private fun syncLocalDisukaiCache(resepId: Long?, liked: Boolean, count: Int) {
         val model = ResepModel(
-            id = resepId,
+            id = resepId?.takeIf { it > 0L },
             judul = currentJudul,
             deskripsi = currentWaktuText.ifBlank { currentTentang },
             gambar = if (currentFotoUrl.isNullOrEmpty()) {
@@ -503,19 +510,30 @@ class DetailResepActivity : AppCompatActivity() {
         )
 
         if (liked) {
-            if (DisukaiFragment.daftarResepDisukai.none { it.id == resepId || it.judul.equals(currentJudul, ignoreCase = true) }) {
+            val existingIdx = DisukaiFragment.daftarResepDisukai.indexOfFirst {
+                (resepId != null && resepId > 0L && it.id == resepId) || it.judul.equals(currentJudul, ignoreCase = true)
+            }
+            if (existingIdx >= 0) {
+                DisukaiFragment.daftarResepDisukai[existingIdx] = DisukaiFragment.daftarResepDisukai[existingIdx].copy(
+                    id = resepId?.takeIf { it > 0L } ?: DisukaiFragment.daftarResepDisukai[existingIdx].id,
+                    isFavorite = true,
+                    isDisukai = true,
+                    likeCount = count
+                )
+            } else {
                 DisukaiFragment.daftarResepDisukai.add(0, model)
             }
         } else {
             DisukaiFragment.daftarResepDisukai.removeAll {
-                it.id == resepId || it.judul.equals(currentJudul, ignoreCase = true)
+                (resepId != null && resepId > 0L && it.id == resepId) || it.judul.equals(currentJudul, ignoreCase = true)
             }
         }
         BakeryStorageManager.simpanDaftarDisukai(this, DisukaiFragment.daftarResepDisukai)
 
         RecipeRepository.berandaResepCache.find {
-            it.id == resepId || it.judul.equals(currentJudul, ignoreCase = true)
+            (resepId != null && resepId > 0L && it.id == resepId) || it.judul.equals(currentJudul, ignoreCase = true)
         }?.apply {
+            if (resepId != null && resepId > 0L && id == null) id = resepId
             isFavorite = liked
             isDisukai = liked
             this.likeCount = count

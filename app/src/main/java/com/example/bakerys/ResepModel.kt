@@ -5,7 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 data class ResepModel(
-    val id: Long? = null,
+    var id: Long? = null,
     val judul: String,
     val deskripsi: String,
     val gambar: Int? = null,

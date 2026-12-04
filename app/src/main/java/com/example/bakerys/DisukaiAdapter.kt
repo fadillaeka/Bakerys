@@ -84,10 +84,28 @@ class DisukaiAdapter(
                 // Hapus dari list
                 listDisukai.removeAt(currentPosition)
                 BakeryStorageManager.simpanDaftarDisukai(holder.itemView.context, listDisukai)
-                val targetId = removedItem.id ?: 11L
+
+                // Sinkronkan cache Beranda agar status & jumlah like tidak tertinggal
+                RecipeRepository.berandaResepCache.find {
+                    (removedItem.id != null && it.id == removedItem.id) ||
+                        it.judul.equals(removedItem.judul, ignoreCase = true)
+                }?.apply {
+                    isFavorite = false
+                    isDisukai = false
+                    likeCount = (likeCount - 1).coerceAtLeast(0)
+                }
+
                 val ctx = holder.itemView.context
                 CoroutineScope(Dispatchers.IO).launch {
-                    BakeryStorageManager.toggleSukaResep(ctx, targetId, false)
+                    val targetId = removedItem.id ?: BakeryStorageManager.cariAtauBuatResep(
+                        judul = removedItem.judul,
+                        deskripsi = removedItem.tentang,
+                        gambarUrl = removedItem.fotoUrl,
+                        context = ctx
+                    )
+                    if (targetId != null && targetId > 0L) {
+                        BakeryStorageManager.toggleSukaResep(ctx, targetId, false)
+                    }
                 }
                 notifyItemRemoved(currentPosition)
                 notifyItemRangeChanged(currentPosition, listDisukai.size - currentPosition)

@@ -22,8 +22,13 @@ class DisukaiFragment : Fragment() {
         val daftarResepDisukai = mutableListOf<ResepModel>()
 
         fun tambahKeDisukai(resep: ResepModel) {
-            if (!daftarResepDisukai.any { it.judul == resep.judul }) {
-                daftarResepDisukai.add(resep)
+            val idx = daftarResepDisukai.indexOfFirst {
+                it.judul.equals(resep.judul, ignoreCase = true) || (resep.id != null && it.id == resep.id)
+            }
+            if (idx >= 0) {
+                daftarResepDisukai[idx] = resep.copy(isFavorite = true, isDisukai = true)
+            } else {
+                daftarResepDisukai.add(0, resep.copy(isFavorite = true, isDisukai = true))
             }
         }
     }
@@ -89,11 +94,12 @@ class DisukaiFragment : Fragment() {
     private fun muatResepDisukaiDariSupabase() {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val dataDb = BakeryStorageManager.muatResepDisukaiDariSupabase(requireContext())
-                if (dataDb.isNotEmpty()) {
+                val ctx = context ?: return@launch
+                val result = BakeryStorageManager.muatResepDisukaiDariSupabaseResult(ctx)
+                result.onSuccess { dataDb ->
                     daftarResepDisukai.clear()
                     daftarResepDisukai.addAll(dataDb)
-                    BakeryStorageManager.simpanDaftarDisukai(requireContext(), daftarResepDisukai)
+                    BakeryStorageManager.simpanDaftarDisukai(ctx, daftarResepDisukai)
                     if (::adapterDisukai.isInitialized) {
                         adapterDisukai.notifyDataSetChanged()
                     }

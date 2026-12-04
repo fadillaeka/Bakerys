@@ -619,19 +619,21 @@
                         android:layout_weight="1"
                         android:orientation="vertical"
                         android:layout_marginStart="12dp">
+
                         <TextView
                             android:id="@+id/tvNamaAnggota4"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Fatimah Azzahra Putri"
+                            android:text="Salsabila Oktavia Ramadhani"
                             android:textColor="#3E2723"
                             android:textSize="13sp"
                             android:textStyle="bold" />
+
                         <TextView
                             android:id="@+id/tvRoleAnggota4"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="NIM: 246651044"
+                            android:text="NIM: 246651056"
                             android:textColor="#8D6E63"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -660,19 +662,21 @@
                         android:layout_weight="1"
                         android:orientation="vertical"
                         android:layout_marginStart="12dp">
+
                         <TextView
                             android:id="@+id/tvNamaAnggota5"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Salsabila Oktavia Ramadani"
+                            android:text="Fatimah Azzahra Putri"
                             android:textColor="#3E2723"
                             android:textSize="13sp"
                             android:textStyle="bold" />
+
                         <TextView
                             android:id="@+id/tvRoleAnggota5"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="NIM: 246651056"
+                            android:text="NIM: 246651044"
                             android:textColor="#8D6E63"
                             android:textSize="11sp" />
                     </LinearLayout>

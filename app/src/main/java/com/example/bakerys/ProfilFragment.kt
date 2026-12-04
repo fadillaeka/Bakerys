@@ -21,6 +21,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 @OptIn(kotlinx.serialization.InternalSerializationApi::class)
@@ -187,8 +188,8 @@ class ProfilFragment : Fragment() {
                 if (result.isNotEmpty()) {
                     val userObj = result.first()
 
-                    val dbUsername = userObj["username"]?.jsonPrimitive?.content
-                    val dbNamaLengkap = userObj["nama_lengkap"]?.jsonPrimitive?.content
+                    val dbUsername = userObj["username"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+                    val dbNamaLengkap = userObj["nama_lengkap"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
 
                     if (!dbUsername.isNullOrEmpty()) {
                         username = dbUsername
@@ -196,12 +197,12 @@ class ProfilFragment : Fragment() {
                         username = dbNamaLengkap
                     }
 
-                    val dbBio = userObj["bio"]?.jsonPrimitive?.content
+                    val dbBio = userObj["bio"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
                     if (!dbBio.isNullOrEmpty()) {
                         bioText = dbBio
                     }
 
-                    val dbRole = userObj["role"]?.jsonPrimitive?.content ?: "user"
+                    val dbRole = userObj["role"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" } ?: "user"
                     val isAdmin = dbRole.equals("admin", ignoreCase = true) ||
                                   username.equals("belanjasapi", ignoreCase = true) ||
                                   username.equals("wapa", ignoreCase = true)
@@ -216,7 +217,7 @@ class ProfilFragment : Fragment() {
                         binding.dividerModerator.visibility = if (isAdmin) View.VISIBLE else View.GONE
                     }
 
-                    val dbFoto = userObj["foto_profil"]?.jsonPrimitive?.content
+                    val dbFoto = userObj["foto_profil"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
                     if (!dbFoto.isNullOrEmpty()) {
                         try {
                             binding.ivFotoProfil.setImageURI(Uri.parse(dbFoto))
@@ -225,7 +226,7 @@ class ProfilFragment : Fragment() {
                         }
                     }
 
-                    val dbSatuan = userObj["satuan_pengukuran"]?.jsonPrimitive?.content
+                    val dbSatuan = userObj["satuan_pengukuran"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
                     if (!dbSatuan.isNullOrEmpty()) {
                         sharedPreferences.edit().putString("unit_preference", dbSatuan).apply()
                         if (dbSatuan == "imperial") {

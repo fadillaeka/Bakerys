@@ -15,6 +15,7 @@ import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 @kotlinx.serialization.InternalSerializationApi
@@ -73,7 +74,7 @@ class LoginActivity : AppCompatActivity() {
                             }.decodeList<JsonObject>()
 
                         if (result.isNotEmpty()) {
-                            userEmail = result.first()["email"]?.jsonPrimitive?.content ?: ""
+                            userEmail = result.first()["email"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -113,8 +114,8 @@ class LoginActivity : AppCompatActivity() {
                     }.decodeList<JsonObject>()
 
                     val userObj = userCheck.firstOrNull()
-                    val userRole = userObj?.get("role")?.jsonPrimitive?.content ?: "user"
-                    val dbUsername = userObj?.get("username")?.jsonPrimitive?.content ?: ""
+                    val userRole = userObj?.get("role")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" } ?: "user"
+                    val dbUsername = userObj?.get("username")?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
 
                     if (userRole.equals("blocked", ignoreCase = true) || userRole.equals("nonaktif", ignoreCase = true)) {
                         SupabaseClient.instance.auth.signOut()

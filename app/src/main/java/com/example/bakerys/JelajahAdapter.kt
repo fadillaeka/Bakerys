@@ -87,7 +87,8 @@ class JelajahAdapter(
                     val safeCount = if (nextLiked && serverCount <= 0) 1 else serverCount
                     recipe.likeCount = safeCount
                     (holder.itemView.context as? Activity)?.runOnUiThread {
-                        if (holder.adapterPosition != RecyclerView.NO_POSITION) {
+                        val pos = holder.adapterPosition
+                        if (pos != RecyclerView.NO_POSITION && recipeList.getOrNull(pos) === recipe) {
                             holder.tvJumlahLike.text = "$safeCount"
                         }
                     }
@@ -95,14 +96,14 @@ class JelajahAdapter(
             }
 
             if (nextLiked) {
-                NotifikasiBottomSheet.tambahNotif("Seseorang menyukai postingan Anda.")
+                NotifikasiBottomSheet.tambahNotif("Seseorang menyukai postingan Anda.", holder.itemView.context)
             }
         }
         holder.btnLike.setOnClickListener(likeClick)
         holder.cardLike?.setOnClickListener(likeClick)
 
         holder.btnComment.setOnClickListener {
-            NotifikasiBottomSheet.tambahNotif("Seseorang mengomentari postingan Anda.")
+            NotifikasiBottomSheet.tambahNotif("Seseorang mengomentari postingan Anda.", holder.itemView.context)
             val activity = holder.itemView.context as? FragmentActivity
             activity?.let {
                 val targetResepId = if (recipe.id > 0) recipe.id.toLong() else 11L

@@ -45,6 +45,7 @@ class BerandaFragment : Fragment() {
     private var floatingAnimator: ObjectAnimator? = null
     private var shimmerAnimator: ObjectAnimator? = null
     private var bellAnimator: ObjectAnimator? = null
+    private var activeCategory: String = "Semua"
 
     // Daftar lengkap semua resep makanan & kue
     private val semuaDataResep = listOf(
@@ -209,6 +210,7 @@ class BerandaFragment : Fragment() {
         btnSemua?.let { aturWarnaTombolAktif(it, daftarTombol) }
 
         btnSemua?.setOnClickListener {
+            activeCategory = "Semua"
             aturWarnaTombolAktif(btnSemua, daftarTombol)
             etSearch.setText("")
             cardBakeOfTheDay.visibility = View.VISIBLE
@@ -216,46 +218,27 @@ class BerandaFragment : Fragment() {
         }
 
         btnSourdough?.setOnClickListener {
+            activeCategory = "Sourdough"
             aturWarnaTombolAktif(btnSourdough, daftarTombol)
             etSearch.setText("")
             cardBakeOfTheDay.visibility = View.GONE
-            val dataSourdough = daftarSemuaResep.filter {
-                it.judul.contains("Sourdough", ignoreCase = true) ||
-                        it.judul.contains("Bread", ignoreCase = true) ||
-                        it.judul.contains("loaf", ignoreCase = true)
-            }
-            updateDataResep(dataSourdough)
+            updateDataResep(filterByCategory(daftarSemuaResep, activeCategory))
         }
 
         btnKue?.setOnClickListener {
+            activeCategory = "Kue"
             aturWarnaTombolAktif(btnKue, daftarTombol)
             etSearch.setText("")
             cardBakeOfTheDay.visibility = View.GONE
-            val dataKue = daftarSemuaResep.filter {
-                it.judul.contains("Cake", ignoreCase = true) ||
-                        it.judul.contains("Brownies", ignoreCase = true) ||
-                        it.judul.contains("Cheesecake", ignoreCase = true) ||
-                        it.judul.contains("Ciskek", ignoreCase = true) ||
-                        it.judul.contains("Kue", ignoreCase = true)
-            }
-            updateDataResep(dataKue)
+            updateDataResep(filterByCategory(daftarSemuaResep, activeCategory))
         }
 
         btnKueKering?.setOnClickListener {
+            activeCategory = "KueKering"
             aturWarnaTombolAktif(btnKueKering, daftarTombol)
             etSearch.setText("")
             cardBakeOfTheDay.visibility = View.GONE
-            val dataKueKering = daftarSemuaResep.filter {
-                it.judul.contains("Cookie", ignoreCase = true) ||
-                        it.judul.contains("Cookies", ignoreCase = true) ||
-                        it.judul.contains("Nastar", ignoreCase = true) ||
-                        it.judul.contains("Kering", ignoreCase = true) ||
-                        it.judul.contains("Butter", ignoreCase = true) ||
-                        it.judul.contains("Kastengel", ignoreCase = true) ||
-                        it.judul.contains("Lidah", ignoreCase = true) ||
-                        it.judul.contains("Kuping", ignoreCase = true)
-            }
-            updateDataResep(dataKueKering)
+            updateDataResep(filterByCategory(daftarSemuaResep, activeCategory))
         }
 
         // Sinkronisasi kategori dari Supabase
@@ -315,17 +298,56 @@ class BerandaFragment : Fragment() {
             .start()
     }
 
-    private fun filterResep(query: String) {
+    private fun filterByCategory(source: List<ResepModel>, category: String): List<ResepModel> {
+        return when (category) {
+            "Sourdough" -> source.filter {
+                it.judul.contains("Sourdough", ignoreCase = true) ||
+                    it.judul.contains("Bread", ignoreCase = true) ||
+                    it.judul.contains("loaf", ignoreCase = true)
+            }
+            "Kue" -> source.filter {
+                it.judul.contains("Cake", ignoreCase = true) ||
+                    it.judul.contains("Brownies", ignoreCase = true) ||
+                    it.judul.contains("Cheesecake", ignoreCase = true) ||
+                    it.judul.contains("Ciskek", ignoreCase = true) ||
+                    it.judul.contains("Kue", ignoreCase = true)
+            }
+            "KueKering" -> source.filter {
+                it.judul.contains("Cookie", ignoreCase = true) ||
+                    it.judul.contains("Cookies", ignoreCase = true) ||
+                    it.judul.contains("Nastar", ignoreCase = true) ||
+                    it.judul.contains("Kering", ignoreCase = true) ||
+                    it.judul.contains("Butter", ignoreCase = true) ||
+                    it.judul.contains("Kastengel", ignoreCase = true) ||
+                    it.judul.contains("Lidah", ignoreCase = true) ||
+                    it.judul.contains("Kuping", ignoreCase = true)
+            }
+            else -> source
+        }
+    }
+
+    private fun applyActiveFilterAndRender() {
+        val query = if (::etSearch.isInitialized) etSearch.text.toString() else ""
         if (query.isNotEmpty()) {
+            filterResep(query)
+        } else {
+            cardBakeOfTheDay.visibility = if (activeCategory == "Semua") View.VISIBLE else View.GONE
+            updateDataResep(filterByCategory(daftarSemuaResep, activeCategory))
+        }
+    }
+
+    private fun filterResep(query: String) {
+        if (query.isNotEmpty() || activeCategory != "Semua") {
             cardBakeOfTheDay.visibility = View.GONE
         } else {
             cardBakeOfTheDay.visibility = View.VISIBLE
         }
 
+        val baseList = filterByCategory(daftarSemuaResep, activeCategory)
         val hasil = if (query.isEmpty()) {
-            daftarSemuaResep
+            baseList
         } else {
-            daftarSemuaResep.filter {
+            baseList.filter {
                 it.judul.contains(query, ignoreCase = true) || it.deskripsi.contains(query, ignoreCase = true)
             }
         }
@@ -456,7 +478,7 @@ class BerandaFragment : Fragment() {
                         daftarSemuaResep.clear()
                         daftarSemuaResep.addAll(hasilGabung)
                         if (::adapterResep.isInitialized) {
-                            updateDataResep(daftarSemuaResep)
+                            applyActiveFilterAndRender()
                         }
                     } else if (::adapterResep.isInitialized) {
                         adapterResep.notifyDataSetChanged()

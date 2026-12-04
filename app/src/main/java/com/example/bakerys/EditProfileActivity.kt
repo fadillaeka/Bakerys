@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
@@ -109,9 +110,9 @@ class EditProfileActivity : AppCompatActivity() {
 
                     if (result.isNotEmpty()) {
                         val userObj = result.first()
-                        val namaLengkap = userObj["nama_lengkap"]?.jsonPrimitive?.content ?: ""
-                        val username = userObj["username"]?.jsonPrimitive?.content ?: ""
-                        val bio = userObj["bio"]?.jsonPrimitive?.content ?: ""
+                        val namaLengkap = userObj["nama_lengkap"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
+                        val username = userObj["username"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
+                        val bio = userObj["bio"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
 
                         binding.etNamaLengkap.setText(namaLengkap)
                         binding.etUsername.setText(username)

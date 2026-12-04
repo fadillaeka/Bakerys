@@ -1,3 +1,4 @@
+@file:OptIn(kotlinx.serialization.InternalSerializationApi::class)
 package com.example.bakerys
 
 import android.app.AlertDialog
@@ -158,8 +159,9 @@ class AdminActivity : AppCompatActivity() {
                                     updateEmptyState()
 
                                     // Sinkronkan penghapusan ke cache lokal Jelajah, Beranda, dan Disukai
-                                    RecipeRepository.hapusPostingan(konten.rawId?.toInt() ?: 0, konten.judul)
-                                    if (konten.tipe == "RESEP") {
+                                    if (konten.tipe == "POSTINGAN") {
+                                        RecipeRepository.hapusPostingan(konten.rawId?.toInt() ?: 0, konten.judul)
+                                    } else if (konten.tipe == "RESEP") {
                                         RecipeRepository.hapusResepBerandaDariCache(konten.rawId, konten.judul)
                                         DisukaiFragment.daftarResepDisukai.removeAll {
                                             (konten.rawId != null && it.id == konten.rawId) ||
@@ -199,7 +201,11 @@ class AdminActivity : AppCompatActivity() {
             },
             onBlockClick = { user ->
                 if (isActionInProgress) return@UserModerasiAdapter
-                if (user.id == currentAdminId || user.role.equals("admin", ignoreCase = true)) {
+                val isProtectedAdmin = user.id == currentAdminId ||
+                    user.role.equals("admin", ignoreCase = true) ||
+                    user.username.equals("belanjasapi", ignoreCase = true) ||
+                    user.username.equals("wapa", ignoreCase = true)
+                if (isProtectedAdmin) {
                     Toast.makeText(this, "Akun admin tidak dapat diblokir dari panel ini.", Toast.LENGTH_SHORT).show()
                     return@UserModerasiAdapter
                 }
@@ -239,7 +245,11 @@ class AdminActivity : AppCompatActivity() {
             },
             onDeleteClick = { user ->
                 if (isActionInProgress) return@UserModerasiAdapter
-                if (user.id == currentAdminId || user.role.equals("admin", ignoreCase = true)) {
+                val isProtectedAdmin = user.id == currentAdminId ||
+                    user.role.equals("admin", ignoreCase = true) ||
+                    user.username.equals("belanjasapi", ignoreCase = true) ||
+                    user.username.equals("wapa", ignoreCase = true)
+                if (isProtectedAdmin) {
                     Toast.makeText(this, "Akun admin tidak dapat dihapus.", Toast.LENGTH_SHORT).show()
                     return@UserModerasiAdapter
                 }
