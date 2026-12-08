@@ -56,7 +56,7 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        // Fallback deteksi keyboard via visible display frame untuk API 29 agar tombol form tetap terjangkau saat IME terbuka
+        // Fallback deteksi keyboard via visible display frame untuk API 29 agar tombol form tetap terjangkau disaat IME terbuka
         window.decorView.viewTreeObserver.addOnGlobalLayoutListener {
             val rect = android.graphics.Rect()
             window.decorView.getWindowVisibleDisplayFrame(rect)
