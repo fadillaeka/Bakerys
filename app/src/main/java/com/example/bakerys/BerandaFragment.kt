@@ -87,7 +87,7 @@ class BerandaFragment : Fragment() {
     ): View? {
         val view = inflater.inflate(R.layout.fragment_beranda, container, false)
 
-        // 1. Tombol Notifikasi
+        // 1. Tombol Notifikasi ke Users
         val btnNotifikasi = view.findViewById<ImageView>(R.id.btnNotifikasi)
         btnNotifikasi?.setOnClickListener {
             val bottomSheet = NotifikasiBottomSheet()
