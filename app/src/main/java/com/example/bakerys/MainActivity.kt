@@ -168,7 +168,7 @@ class MainActivity : AppCompatActivity() {
             "TARGET_BERANDA" -> bottomNav.selectedItemId = R.id.nav_beranda
             "TARGET_UNGGAH" -> {
                 // Jika ada data draft resep → commit fragment dengan Bundle,
-                // lalu tandai bottomNav secara visual TANPA memicu listener
+                // lalu beri tanda bottomNav secara visual TANPA memicu listener
                 if (intent.hasExtra("EXTRA_DRAFT_RESEP_JUDUL")) {
                     val fragment = UnggahFragment().apply {
                         arguments = Bundle().apply {
