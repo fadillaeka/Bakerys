@@ -88,7 +88,7 @@ class JelajahFragment : Fragment() {
                     parsedPosts.add(Triple(id, caption, uri))
                 }
 
-                // Ambil ringkasan suka untuk semua postingan dalam 1 query (bukan 2N query berurutan)
+                //Ambil ringkasan suka untuk semua postingan dalam 1 query (bukan 2N query berurutan)
                 val sukaMap = BakeryStorageManager.ambilRingkasanSukaPostingan(
                     ctx,
                     parsedPosts.map { it.first.toLong() }
