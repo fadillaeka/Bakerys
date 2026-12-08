@@ -1,9 +1,12 @@
-﻿package com.example.bakerys
+﻿@file:OptIn(kotlinx.serialization.InternalSerializationApi::class)
+package com.example.bakerys
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
@@ -26,6 +29,9 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 
 object BakeryStorageManager {
 
@@ -142,6 +148,188 @@ object BakeryStorageManager {
             Log.e("IMAGE_COMPRESS", "Gagal kompres gambar: ${e.message}")
             null
         }
+    }
+
+    fun isValueTooLongError(e: Throwable): Boolean {
+        val msg = e.message?.lowercase().orEmpty()
+        return msg.contains("22001") || msg.contains("value too long") || msg.contains("character varying")
+    }
+
+    private fun sha256Short(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(48)
+    }
+
+    private fun decodeUriBitmap(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
+        try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val srcWidth = boundsOpts.outWidth
+            val srcHeight = boundsOpts.outHeight
+            if (srcWidth > 0 && srcHeight > 0) {
+                var inSampleSize = 1
+                while ((srcWidth / inSampleSize) > maxDimension * 2 || (srcHeight / inSampleSize) > maxDimension * 2) {
+                    inSampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+                val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                }
+                if (decoded != null) return decoded
+            }
+        } catch (e: Exception) {
+            Log.w("IMAGE_DECODE", "BitmapFactory gagal, coba ImageDecoder: ${e.message}")
+        }
+        return try {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val maxSide = maxOf(info.size.width, info.size.height)
+                if (maxSide > maxDimension) {
+                    val scale = maxDimension.toFloat() / maxSide.toFloat()
+                    decoder.setTargetSize(
+                        (info.size.width * scale).toInt().coerceAtLeast(1),
+                        (info.size.height * scale).toInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("IMAGE_DECODE", "ImageDecoder gagal: ${e.message}")
+            null
+        }
+    }
+
+    private fun kompresKeByteArray(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int,
+        initialQuality: Int,
+        maxBytes: Int
+    ): ByteArray? {
+        return try {
+            val decoded = decodeUriBitmap(context, uri, maxDimension) ?: return null
+
+            val maxSide = maxOf(decoded.width, decoded.height)
+            val scaledBitmap = if (maxSide > maxDimension) {
+                val scale = maxDimension.toFloat() / maxSide.toFloat()
+                val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val baos = ByteArrayOutputStream()
+            var quality = initialQuality
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            while (baos.size() > maxBytes && quality > 25) {
+                baos.reset()
+                quality -= 10
+                scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            }
+            scaledBitmap.recycle()
+            baos.toByteArray()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("IMAGE_ENCODE", "Gagal kompres byte array: ${e.message}")
+            null
+        }
+    }
+
+    private fun uploadKeSupabaseStorageJikaTersedia(
+        bytes: ByteArray,
+        folder: String,
+        fileName: String
+    ): String? {
+        val token = try {
+            SupabaseClient.instance.auth.currentAccessTokenOrNull()
+        } catch (_: Exception) {
+            null
+        } ?: SupabaseClient.SUPABASE_ANON_KEY
+
+        val buckets = listOf("bakerys", "images", "resep", "avatars", "public")
+        for (bucket in buckets) {
+            var conn: HttpURLConnection? = null
+            try {
+                val objectPath = "$folder/$fileName"
+                val uploadUrl = "${SupabaseClient.SUPABASE_URL}/storage/v1/object/$bucket/$objectPath"
+                conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8_000
+                    readTimeout = 12_000
+                    doOutput = true
+                    setRequestProperty("apikey", SupabaseClient.SUPABASE_ANON_KEY)
+                    setRequestProperty("Authorization", "Bearer $token")
+                    setRequestProperty("Content-Type", "image/jpeg")
+                    setRequestProperty("x-upsert", "true")
+                }
+                conn.outputStream.use { it.write(bytes) }
+                if (conn.responseCode in 200..299) {
+                    val publicUrl = "${SupabaseClient.SUPABASE_URL}/storage/v1/object/public/$bucket/$objectPath"
+                    Log.d("SUPABASE_STORAGE", "Berhasil upload gambar ke bucket $bucket: $publicUrl")
+                    return publicUrl
+                }
+            } catch (e: Exception) {
+                Log.d("SUPABASE_STORAGE", "Lewati bucket $bucket: ${e.message}")
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return null
+    }
+
+    /**
+     * Menyiapkan gambar persisten lintas perangkat:
+     * 1. Selalu simpan salinan lokal unik di filesDir (`fileName`) sebagai backup offline.
+     * 2. Coba upload ke Supabase Storage (jika bucket tersedia) -> mengembalikan URL HTTPS publik.
+     * 3. Jika belum ada bucket Storage, encode JPEG terkompresi sebagai Base64 data URI
+     *    (`data:image/jpeg;base64,...`) agar tersimpan permanen di database Supabase.
+     * Mengembalikan Pair(localUri, persistentString).
+     */
+    suspend fun siapkanGambarPersisten(
+        context: Context,
+        uri: Uri,
+        folder: String,
+        fileName: String,
+        isAvatar: Boolean = false
+    ): Pair<Uri?, String?> = withContext(Dispatchers.IO) {
+        val uriStr = uri.toString().trim()
+        if (uriStr.startsWith("https://", ignoreCase = true) ||
+            uriStr.startsWith("http://", ignoreCase = true) ||
+            uriStr.startsWith("data:image", ignoreCase = true)
+        ) {
+            return@withContext Pair(uri, uriStr)
+        }
+
+        val maxDim = if (isAvatar) 320 else 720
+        val maxBytes = if (isAvatar) 24 * 1024 else 48 * 1024
+        val bytes = kompresKeByteArray(context, uri, maxDim, 75, maxBytes)
+            ?: return@withContext Pair(null, null)
+
+        val localFile = File(context.filesDir, fileName)
+        try {
+            FileOutputStream(localFile).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+            }
+        } catch (e: Exception) {
+            Log.e("IMAGE_PERSIST", "Gagal tulis file lokal $fileName: ${e.message}")
+        }
+        val localUri = if (localFile.exists() && localFile.length() > 0L) Uri.fromFile(localFile) else null
+
+        val remoteUrl = uploadKeSupabaseStorageJikaTersedia(bytes, folder, fileName)
+        if (!remoteUrl.isNullOrBlank()) {
+            return@withContext Pair(localUri, remoteUrl)
+        }
+
+        val base64Str = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val dataUri = "data:image/jpeg;base64,$base64Str"
+        Pair(localUri, dataUri)
     }
 
     /**
@@ -263,6 +451,186 @@ object BakeryStorageManager {
         return DEFAULT_FALLBACK_USER_ID
     }
 
+    fun bersihkanCacheSesiLokal(context: Context?) {
+        context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)?.edit()
+            ?.remove("current_user_id")
+            ?.remove("profile_name")
+            ?.remove("profile_full_name")
+            ?.remove("profile_email")
+            ?.remove("profile_bio")
+            ?.remove("profile_image_uri")
+            ?.remove("profile_role")
+            ?.remove("is_admin")
+            ?.remove("unit_preference")
+            ?.apply()
+
+        RecipeRepository.berandaResepCache.clear()
+        DisukaiFragment.daftarResepDisukai.clear()
+        RecipeRepository.draftList.clear()
+        RecipeRepository.resepTersimpanList.clear()
+    }
+
+    /**
+     * Memastikan user yang sedang login/baru mendaftar memiliki baris profil di tabel `users`
+     * agar profil, bio, dan relasi foreign key (`user_id`) saat upload resep/postingan selalu valid.
+     */
+    suspend fun sinkronkanUserKeTabelUsers(
+        context: Context? = null,
+        preferredUsername: String? = null,
+        preferredNamaLengkap: String? = null,
+        explicitUserId: String? = null,
+        explicitEmail: String? = null,
+        explicitPassword: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            try {
+                SupabaseClient.instance.auth.awaitInitialization()
+            } catch (_: Exception) {}
+
+            val currentUser = SupabaseClient.instance.auth.currentUserOrNull()
+            val userId = currentUser?.id ?: explicitUserId?.takeIf { it.isNotBlank() }
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Sesi login Supabase tidak ditemukan. Silakan login kembali.")
+                )
+
+            val email = currentUser?.email?.takeIf { it.isNotBlank() }
+                ?: explicitEmail?.takeIf { it.isNotBlank() }
+                ?: context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                    ?.getString("profile_email", null)
+                    .orEmpty()
+
+            val metaUsername = currentUser?.userMetadata?.get("username")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() && it != "null" }
+            val metaNama = currentUser?.userMetadata?.get("nama_lengkap")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() && it != "null" }
+
+            val candidateUsername = preferredUsername?.trim()?.takeIf { it.isNotEmpty() }
+                ?: metaUsername
+                ?: email.substringBefore("@").takeIf { it.isNotBlank() }
+                ?: "baker_${userId.take(6)}"
+
+            val candidateNama = preferredNamaLengkap?.trim()?.takeIf { it.isNotEmpty() }
+                ?: metaNama
+                ?: candidateUsername
+
+            val existingById = try {
+                SupabaseClient.instance.from("users").select {
+                    filter { eq("id", userId) }
+                    limit(1)
+                }.decodeList<JsonObject>()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (eSelect: Exception) {
+                Log.w("SUPABASE_USERS", "Catatan cek user id=$userId di public.users: ${eSelect.message}")
+                emptyList()
+            }
+
+            if (existingById.isNotEmpty()) {
+                val row = existingById.first()
+                val dbUsername = row.strOrNull("username")
+                val dbNama = row.strOrNull("nama_lengkap")
+                val patch = buildJsonObject {
+                    if (dbUsername.isNullOrEmpty() && candidateUsername.isNotEmpty()) {
+                        put("username", candidateUsername)
+                    }
+                    if (dbNama.isNullOrEmpty() && candidateNama.isNotEmpty()) {
+                        put("nama_lengkap", candidateNama)
+                    }
+                    if (row.strOrNull("email").isNullOrEmpty() && email.isNotEmpty()) {
+                        put("email", email)
+                    }
+                }
+                if (patch.isNotEmpty()) {
+                    try {
+                        SupabaseClient.instance.from("users").update(patch) {
+                            filter { eq("id", userId) }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("SUPABASE_USERS", "Catatan patch profil user: ${e.message}")
+                    }
+                }
+                context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)?.edit()
+                    ?.putString("current_user_id", userId)
+                    ?.apply()
+                return@withContext Result.success(userId)
+            }
+
+            // Password non-null untuk memenuhi constraint kolom password di public.users
+            val passwordForDb = explicitPassword?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { "auth_${sha256Short(it)}" }
+                ?: "supabase_auth_managed"
+
+            // Belum ada baris di tabel `users` -> lakukan upsert/insert
+            fun buildInsertUserPayload(usernameVal: String): JsonObject = buildJsonObject {
+                put("id", userId)
+                put("username", usernameVal)
+                put("nama_lengkap", candidateNama)
+                put("email", email.ifEmpty { "${userId.take(8)}@bakerys.local" })
+                put("password", passwordForDb)
+                put("role", "user")
+                put("satuan_pengukuran", "metric")
+            }
+
+            try {
+                SupabaseClient.instance.from("users").upsert(buildInsertUserPayload(candidateUsername)) {
+                    onConflict = "id"
+                }
+            } catch (eInsert: Exception) {
+                val msg = eInsert.message?.lowercase().orEmpty()
+                if (msg.contains("username") && (msg.contains("duplicate") || msg.contains("unique") || msg.contains("23505"))) {
+                    val uniqueUsername = "${candidateUsername}_${userId.take(4)}"
+                    SupabaseClient.instance.from("users").upsert(buildInsertUserPayload(uniqueUsername)) {
+                        onConflict = "id"
+                    }
+                } else {
+                    throw eInsert
+                }
+            }
+
+            // Verifikasi bahwa baris user benar-benar tersimpan di public.users
+            val verifyRows = try {
+                SupabaseClient.instance.from("users").select(Columns.list("id")) {
+                    filter { eq("id", userId) }
+                    limit(1)
+                }.decodeList<JsonObject>()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (eVerify: Exception) {
+                Log.w("SUPABASE_USERS", "Catatan verifikasi insert public.users: ${eVerify.message}")
+                emptyList()
+            }
+
+            if (verifyRows.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Baris user belum ditemukan di public.users setelah insert/upsert (cek kebijakan RLS atau constraint tabel users).")
+                )
+            }
+
+            context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)?.edit()
+                ?.putString("current_user_id", userId)
+                ?.apply()
+            Log.d("SUPABASE_USERS", "Berhasil sinkronkan user baru ke tabel users: $userId ($candidateUsername)")
+            Result.success(userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("SUPABASE_USERS", "Gagal sinkronkan user ke tabel users: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pastikanUserTerdaftarDiTabelUsers(context: Context? = null): Result<String> {
+        val savedName = context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+            ?.getString("profile_name", null)
+        val savedFullName = context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+            ?.getString("profile_full_name", null)
+        return sinkronkanUserKeTabelUsers(
+            context = context,
+            preferredUsername = savedName,
+            preferredNamaLengkap = savedFullName
+        )
+    }
+
     // =========================================================================
     // 1. KELOLA DRAFT (TABEL: draft_resep_admin & draft_postingan_user & LOKAL CACHE)
     // =========================================================================
@@ -273,7 +641,7 @@ object BakeryStorageManager {
         onComplete: ((Boolean) -> Unit)? = null
     ) {
         CoroutineScope(Dispatchers.IO).launch {
-            val currentUserId = dapatkanUserId(context)
+            val currentUserId = pastikanUserTerdaftarDiTabelUsers(context).getOrElse { dapatkanUserId(context) }
             var berhasil = false
 
             // 1. Simpan ke tabel draft_resep_admin
@@ -431,10 +799,21 @@ object BakeryStorageManager {
         caption: String,
         gambarUrl: String,
         context: Context? = null,
+        localFallbackUrl: String? = null,
         onComplete: ((Boolean, String?) -> Unit)? = null
     ) {
         CoroutineScope(Dispatchers.IO).launch {
-            val currentUserId = dapatkanUserId(context)
+            val syncResult = pastikanUserTerdaftarDiTabelUsers(context)
+            if (syncResult.isFailure) {
+                val syncErr = syncResult.exceptionOrNull()
+                Log.e("SUPABASE_POST", "Gagal sinkronisasi user sebelum upload postingan: ${syncErr?.message}", syncErr)
+                onComplete?.invoke(
+                    false,
+                    "Gagal menyinkronkan profil akun ke database: ${syncErr?.message ?: "Sesi login tidak valid"}"
+                )
+                return@launch
+            }
+            val currentUserId = syncResult.getOrThrow()
 
             // Masukkan ke tabel postingan_users (khusus feed Jelajah)
             try {
@@ -447,8 +826,30 @@ object BakeryStorageManager {
                 Log.d("SUPABASE_POST", "Berhasil simpan ke postingan_users: $caption")
                 onComplete?.invoke(true, null)
             } catch (e: Exception) {
+                if (isValueTooLongError(e) && !localFallbackUrl.isNullOrBlank() && localFallbackUrl != gambarUrl) {
+                    try {
+                        val fallbackPost = buildJsonObject {
+                            put("user_id", currentUserId)
+                            put("caption", caption)
+                            put("foto_url", localFallbackUrl)
+                        }
+                        SupabaseClient.instance.from("postingan_users").insert(fallbackPost)
+                        onComplete?.invoke(true, null)
+                        return@launch
+                    } catch (e2: Exception) {
+                        Log.e("SUPABASE_POST", "Gagal fallback simpan ke postingan_users: ${e2.message}", e2)
+                        onComplete?.invoke(false, e2.message)
+                        return@launch
+                    }
+                }
                 Log.e("SUPABASE_POST", "Gagal simpan ke postingan_users: ${e.message}", e)
-                onComplete?.invoke(false, e.message)
+                val friendlyMsg = when {
+                    e.message?.contains("23503") == true -> "Akun user belum terdaftar di database profil. Silakan buka Profil atau login ulang."
+                    e.message?.contains("row-level security", ignoreCase = true) == true ||
+                        e.message?.contains("42501") == true -> "Akses ditolak oleh kebijakan RLS Supabase pada tabel postingan_users."
+                    else -> e.message
+                }
+                onComplete?.invoke(false, friendlyMsg)
             }
         }
     }
@@ -1337,17 +1738,58 @@ object BakeryStorageManager {
     // =========================================================================
     // 12. UPLOAD & PUBLIKASI RESEP (TABEL: resep, bahan_resep, langkah_resep, draft_resep)
     // =========================================================================
-    suspend fun publikasikanResep(
+    suspend fun publikasikanResepResult(
         resep: ResepSupabase,
         listBahan: List<BahanResep>,
-        listLangkah: List<LangkahResep>
-    ): Long? {
+        listLangkah: List<LangkahResep>,
+        context: Context? = null,
+        localFallbackGambar: String? = null
+    ): Result<Long> {
         return withContext(Dispatchers.IO) {
             try {
+                // Pastikan user terdaftar di tabel `users` agar FK user_id tidak gagal pada akun baru
+                val syncResult = pastikanUserTerdaftarDiTabelUsers(context)
+                if (syncResult.isFailure) {
+                    val syncErr = syncResult.exceptionOrNull()
+                    Log.e("SUPABASE_RESEP", "Gagal sinkronisasi user sebelum publikasi resep: ${syncErr?.message}", syncErr)
+                    return@withContext Result.failure(
+                        syncErr ?: IllegalStateException("Gagal menyinkronkan profil akun ke tabel users.")
+                    )
+                }
+                val validUserId = syncResult.getOrThrow()
+
+                fun buildResepPayload(gambarVal: String?): JsonObject = buildJsonObject {
+                    put("user_id", validUserId)
+                    resep.kategori_id?.let { put("kategori_id", it) }
+                    put("judul", resep.judul)
+                    resep.deskripsi?.let { put("deskripsi", it) }
+                    gambarVal?.let { put("gambar", it) }
+                    resep.waktu_panggang?.let { put("waktu_panggang", it) }
+                    resep.porsi?.let { put("porsi", it) }
+                    // Selalu kirim status secara eksplisit agar tidak tersimpan NULL oleh encodeDefaults=false
+                    put("status", resep.status?.takeIf { it.isNotBlank() } ?: "published")
+                    resep.bahan_utama?.let { put("bahan_utama", it) }
+                    resep.takaran_gram?.let { put("takaran_gram", it) }
+                    resep.takaran_sendok?.let { put("takaran_sendok", it) }
+                    resep.bahan_pengganti?.let { put("bahan_pengganti", it) }
+                    resep.langkah_memasak?.let { put("langkah_memasak", it) }
+                    resep.timer_id?.let { put("timer_id", it) }
+                }
+
                 // 1. Insert ke tabel resep
-                val insertedResep = SupabaseClient.instance.from("resep").insert(resep) {
-                    select()
-                }.decodeList<JsonObject>()
+                val insertedResep = try {
+                    SupabaseClient.instance.from("resep").insert(buildResepPayload(resep.gambar)) {
+                        select()
+                    }.decodeList<JsonObject>()
+                } catch (eInsert: Exception) {
+                    if (isValueTooLongError(eInsert) && !localFallbackGambar.isNullOrBlank() && localFallbackGambar != resep.gambar) {
+                        SupabaseClient.instance.from("resep").insert(buildResepPayload(localFallbackGambar)) {
+                            select()
+                        }.decodeList<JsonObject>()
+                    } else {
+                        throw eInsert
+                    }
+                }
 
                 val newResepId = insertedResep.firstOrNull()?.get("id")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                 if (newResepId != null && newResepId > 0) {
@@ -1381,17 +1823,29 @@ object BakeryStorageManager {
                         langkahJob.await()
                     }
                     Log.d("SUPABASE_RESEP", "Berhasil publikasikan resep #$newResepId secara batch paralel")
-                    return@withContext newResepId
+                    return@withContext Result.success(newResepId)
                 }
-                null
+                Result.failure(IllegalStateException("Database tidak mengembalikan ID resep baru."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("SUPABASE_RESEP", "Gagal publikasikan resep: ${e.message}")
-                null
+                Log.e("SUPABASE_RESEP", "Gagal publikasikan resep: ${e.message}", e)
+                val friendlyMsg = when {
+                    e.message?.contains("23503") == true -> "Akun belum tersinkron dengan tabel users (foreign key user_id). Silakan buka Profil atau login ulang."
+                    e.message?.contains("row-level security", ignoreCase = true) == true ||
+                        e.message?.contains("42501") == true -> "Akses ditolak oleh kebijakan RLS Supabase pada tabel resep."
+                    else -> e.message ?: "Gagal menyimpan resep ke database"
+                }
+                Result.failure(IllegalStateException(friendlyMsg, e))
             }
         }
     }
+
+    suspend fun publikasikanResep(
+        resep: ResepSupabase,
+        listBahan: List<BahanResep>,
+        listLangkah: List<LangkahResep>
+    ): Long? = publikasikanResepResult(resep, listBahan, listLangkah).getOrNull()
 
     // Alias untuk kompatibilitas
     suspend fun publikasikanResepAdmin(
@@ -1648,7 +2102,8 @@ object BakeryStorageManager {
                             fotoUrl = foto,
                             tentang = deskripsiRaw,
                             waktuPanggang = waktuPanggangInt,
-                            porsi = porsi
+                            porsi = porsi,
+                            createdAt = item.strOrNull("created_at")
                         )
                     )
                 }

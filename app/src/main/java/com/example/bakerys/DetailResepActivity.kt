@@ -60,26 +60,17 @@ class DetailResepActivity : AppCompatActivity() {
         tampilkanTentang(tentang)
         tampilkanBahanPengganti("")
 
-        // Pasang foto asli resep dari draft/Supabase jika ada
-        var fotoTerpasang = false
-        if (!fotoUrl.isNullOrEmpty()) {
-            try {
-                binding.ivDetailThumb.setImageURI(Uri.parse(fotoUrl))
-                if (binding.ivDetailThumb.drawable != null) {
-                    fotoTerpasang = true
-                }
-            } catch (e: Exception) {
-                Log.e("DETAIL_RESEP", "Gagal memuat fotoUrl: ${e.message}")
-            }
+        // Pasang foto asli resep dari draft/Supabase jika ada (URL, Base64 Data URI, atau file/content URI)
+        val fallbackResId = if (gambar != 0 && gambar != R.drawable.dubai) {
+            gambar
+        } else {
+            dapatkanGambarResepSesuai(judul, gambar)
         }
-        if (!fotoTerpasang) {
-            val resId = if (gambar != 0 && gambar != R.drawable.dubai) {
-                gambar
-            } else {
-                dapatkanGambarResepSesuai(judul, gambar)
-            }
-            binding.ivDetailThumb.setImageResource(resId)
-        }
+        ImageLoaderHelper.loadImage(
+            imageView = binding.ivDetailThumb,
+            source = fotoUrl,
+            fallbackResId = fallbackResId
+        )
 
         // Animasi Foto Resep
         if (judul.contains("Dubai", ignoreCase = true)) {
@@ -227,6 +218,20 @@ class DetailResepActivity : AppCompatActivity() {
                         if (resepRow.judul.isNotBlank()) {
                             currentJudul = resepRow.judul
                             binding.tvDetailTitle.text = resepRow.judul
+                        }
+
+                        if (!resepRow.gambar.isNullOrBlank()) {
+                            currentFotoUrl = resepRow.gambar
+                            val fbRes = if (currentGambarRes != 0 && currentGambarRes != R.drawable.dubai) {
+                                currentGambarRes
+                            } else {
+                                dapatkanGambarResepSesuai(currentJudul, currentGambarRes)
+                            }
+                            ImageLoaderHelper.loadImage(
+                                imageView = binding.ivDetailThumb,
+                                source = resepRow.gambar,
+                                fallbackResId = fbRes
+                            )
                         }
 
                         if (!authorName.isNullOrBlank()) {

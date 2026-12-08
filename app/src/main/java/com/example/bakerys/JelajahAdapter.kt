@@ -40,20 +40,12 @@ class JelajahAdapter(
         holder.tvDesc.text = recipe.description
         holder.tvJumlahLike.text = "${recipe.likeCount}"
 
-        try {
-            if (recipe.imageUri != null) {
-                holder.ivThumb.setImageURI(recipe.imageUri)
-            } else if (recipe.imageResId != null) {
-                holder.ivThumb.setImageResource(recipe.imageResId)
-            } else {
-                holder.ivThumb.setImageResource(R.drawable.dubai)
-            }
-            if (holder.ivThumb.drawable == null) {
-                holder.ivThumb.setImageResource(recipe.imageResId ?: R.drawable.dubai)
-            }
-        } catch (e: Exception) {
-            holder.ivThumb.setImageResource(recipe.imageResId ?: R.drawable.dubai)
-        }
+        ImageLoaderHelper.loadImage(
+            imageView = holder.ivThumb,
+            source = recipe.imageUri?.toString(),
+            fallbackResId = recipe.imageResId ?: R.drawable.dubai,
+            localUri = recipe.imageUri
+        )
 
         updateLikeUI(holder, recipe.isLiked)
 

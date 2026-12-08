@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.bakerys.databinding.FragmentProfilBinding
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -133,6 +134,7 @@ class ProfilFragment : Fragment() {
                 } catch (e: Exception) {
                     // Ignore exception
                 }
+                context?.let { BakeryStorageManager.bersihkanCacheSesiLokal(it) }
 
                 Toast.makeText(requireContext(), "Berhasil Log Out", Toast.LENGTH_SHORT).show()
 
@@ -155,35 +157,92 @@ class ProfilFragment : Fragment() {
     }
 
     private fun loadProfilUser() {
-        val savedUriStr = sharedPreferences.getString("profile_image_uri", null)
+        val ctx = context ?: return
+        val activeAuthId = try {
+            SupabaseClient.instance.auth.currentUserOrNull()?.id
+        } catch (_: Exception) {
+            null
+        }
+        val savedUserId = sharedPreferences.getString("current_user_id", null)
+        val sameUserPrefs = activeAuthId == null || savedUserId == activeAuthId
+
+        val localNama = if (sameUserPrefs) sharedPreferences.getString("profile_name", null) else null
+        val localFullName = if (sameUserPrefs) sharedPreferences.getString("profile_full_name", null) else null
+        val localBio = if (sameUserPrefs) sharedPreferences.getString("profile_bio", null) else null
+        val savedUriStr = if (sameUserPrefs) sharedPreferences.getString("profile_image_uri", null) else null
+
         if (!savedUriStr.isNullOrEmpty()) {
-            try {
-                binding.ivFotoProfil.setImageURI(Uri.parse(savedUriStr))
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+            ImageLoaderHelper.loadUserAvatar(
+                imageView = binding.ivFotoProfil,
+                fotoProfil = savedUriStr,
+                userId = activeAuthId ?: savedUserId,
+                username = localNama,
+                fallbackResId = R.drawable.circle_user_round,
+                isCurrentLoggedInUser = true
+            )
+        } else {
+            binding.ivFotoProfil.setImageResource(R.drawable.circle_user_round)
         }
 
-        val localNama = sharedPreferences.getString("profile_name", null)
-        val localBio = sharedPreferences.getString("profile_bio", null)
-        if (!localNama.isNullOrEmpty()) binding.tvNamaUser.text = localNama
-        if (!localBio.isNullOrEmpty()) binding.tvBioUser.text = localBio
+        if (!localNama.isNullOrEmpty()) {
+            binding.tvNamaUser.text = localNama
+        } else if (!localFullName.isNullOrEmpty()) {
+            binding.tvNamaUser.text = localFullName
+        }
+        if (!localBio.isNullOrEmpty()) {
+            binding.tvBioUser.text = localBio
+        } else {
+            binding.tvBioUser.text = "Selamat datang di Bakerys!"
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
+                try {
+                    SupabaseClient.instance.auth.awaitInitialization()
+                } catch (_: Exception) {}
+
                 val currentUser = SupabaseClient.instance.auth.currentUserOrNull()
-                val userId = currentUser?.id ?: BakeryStorageManager.dapatkanUserId(requireContext())
+                val userId = currentUser?.id ?: BakeryStorageManager.dapatkanUserId(ctx)
                 val userEmailAuth = currentUser?.email ?: ""
 
-                val result = SupabaseClient.instance.from("users")
+                val metaUsername = currentUser?.userMetadata?.get("username")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+                val metaNamaLengkap = currentUser?.userMetadata?.get("nama_lengkap")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+
+                var result = SupabaseClient.instance.from("users")
                     .select {
                         filter {
                             eq("id", userId)
                         }
                     }.decodeList<JsonObject>()
 
-                var username = userEmailAuth.substringBefore("@")
-                var bioText = "Selamat datang di Bakerys!"
+                // Jika baris user belum ada di tabel `users`, sinkronkan sekarang
+                if (result.isEmpty() && currentUser != null) {
+                    val syncRes = BakeryStorageManager.sinkronkanUserKeTabelUsers(
+                        context = ctx,
+                        preferredUsername = localNama ?: metaUsername,
+                        preferredNamaLengkap = localFullName ?: metaNamaLengkap,
+                        explicitUserId = currentUser.id,
+                        explicitEmail = userEmailAuth
+                    )
+                    if (syncRes.isSuccess) {
+                        result = SupabaseClient.instance.from("users")
+                            .select {
+                                filter { eq("id", currentUser.id) }
+                            }.decodeList<JsonObject>()
+                    } else {
+                        val syncErr = syncRes.exceptionOrNull()
+                        android.util.Log.e("PROFIL_USER_SYNC", "Gagal sinkronisasi user ke tabel users: ${syncErr?.message}", syncErr)
+                    }
+                }
+
+                var username = metaUsername
+                    ?: metaNamaLengkap
+                    ?: localNama?.takeIf { it.isNotBlank() }
+                    ?: localFullName?.takeIf { it.isNotBlank() }
+                    ?: userEmailAuth.substringBefore("@").ifBlank { "Baker" }
+                var bioText = localBio?.takeIf { it.isNotBlank() } ?: "Selamat datang di Bakerys!"
 
                 if (result.isNotEmpty()) {
                     val userObj = result.first()
@@ -198,41 +257,53 @@ class ProfilFragment : Fragment() {
                     }
 
                     val dbBio = userObj["bio"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
-                    if (!dbBio.isNullOrEmpty()) {
-                        bioText = dbBio
-                    }
+                    bioText = dbBio ?: "Selamat datang di Bakerys!"
 
                     val dbRole = userObj["role"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" } ?: "user"
                     val isAdmin = dbRole.equals("admin", ignoreCase = true) ||
                                   username.equals("belanjasapi", ignoreCase = true) ||
                                   username.equals("wapa", ignoreCase = true)
 
-                    sharedPreferences.edit()
+                    val dbFoto = userObj["foto_profil"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+
+                    val editor = sharedPreferences.edit()
                         .putBoolean("is_admin", isAdmin)
                         .putString("profile_role", dbRole)
-                        .apply()
+                        .putString("current_user_id", userId)
+                        .putString("profile_name", username)
+                        .putString("profile_bio", dbBio ?: "")
+                    if (!dbNamaLengkap.isNullOrEmpty()) {
+                        editor.putString("profile_full_name", dbNamaLengkap)
+                    }
+                    if (!dbFoto.isNullOrEmpty()) {
+                        editor.putString("profile_image_uri", dbFoto)
+                    } else {
+                        editor.remove("profile_image_uri")
+                    }
+                    editor.apply()
 
                     if (_binding != null) {
                         binding.btnModeratorPanel.visibility = if (isAdmin) View.VISIBLE else View.GONE
                         binding.dividerModerator.visibility = if (isAdmin) View.VISIBLE else View.GONE
-                    }
-
-                    val dbFoto = userObj["foto_profil"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
-                    if (!dbFoto.isNullOrEmpty()) {
-                        try {
-                            binding.ivFotoProfil.setImageURI(Uri.parse(dbFoto))
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
+                        ImageLoaderHelper.loadUserAvatar(
+                            imageView = binding.ivFotoProfil,
+                            fotoProfil = dbFoto,
+                            userId = userId,
+                            username = dbUsername ?: username,
+                            fallbackResId = R.drawable.circle_user_round,
+                            isCurrentLoggedInUser = true
+                        )
                     }
 
                     val dbSatuan = userObj["satuan_pengukuran"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
                     if (!dbSatuan.isNullOrEmpty()) {
                         sharedPreferences.edit().putString("unit_preference", dbSatuan).apply()
-                        if (dbSatuan == "imperial") {
-                            setOptionSelected(binding.btnImperial, binding.tvImperial, binding.btnMetric, binding.tvMetric)
-                        } else {
-                            setOptionSelected(binding.btnMetric, binding.tvMetric, binding.btnImperial, binding.tvImperial)
+                        if (_binding != null) {
+                            if (dbSatuan == "imperial") {
+                                setOptionSelected(binding.btnImperial, binding.tvImperial, binding.btnMetric, binding.tvMetric)
+                            } else {
+                                setOptionSelected(binding.btnMetric, binding.tvMetric, binding.btnImperial, binding.tvImperial)
+                            }
                         }
                     }
                 }
@@ -249,6 +320,8 @@ class ProfilFragment : Fragment() {
                     binding.tvJumlahDraft.text = draftCount.toString()
                 }
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("BAKERYS_DEBUG", "Error load profil: ${e.message}")
             }

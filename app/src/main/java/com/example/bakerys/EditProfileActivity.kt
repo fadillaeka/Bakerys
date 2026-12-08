@@ -22,27 +22,36 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.io.File
-import java.io.FileOutputStream
 
 class EditProfileActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityEditProfileBinding
     private var imageUri: Uri? = null
+    private var persistentFotoStr: String? = null
+    private var hasNewPhotoSelected = false
     private var compressJob: Job? = null
 
     private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
+            val userId = BakeryStorageManager.dapatkanUserId(this@EditProfileActivity)
             imageUri = uri
+            hasNewPhotoSelected = true
             binding.ivFotoProfil.setImageURI(uri)
             compressJob?.cancel()
             compressJob = lifecycleScope.launch {
-                val compressed = BakeryStorageManager.kompresDanSimpanGambar(
-                    this@EditProfileActivity, uri, "profile_image.jpg"
+                val (localUri, remoteOrDataUri) = BakeryStorageManager.siapkanGambarPersisten(
+                    context = this@EditProfileActivity,
+                    uri = uri,
+                    folder = "avatars",
+                    fileName = "profile_${userId}.jpg",
+                    isAvatar = true
                 )
-                if (compressed != null) {
-                    imageUri = compressed
-                    binding.ivFotoProfil.setImageURI(compressed)
+                if (localUri != null) {
+                    imageUri = localUri
+                    binding.ivFotoProfil.setImageURI(localUri)
+                }
+                if (!remoteOrDataUri.isNullOrBlank()) {
+                    persistentFotoStr = remoteOrDataUri
                 }
                 Toast.makeText(this@EditProfileActivity, "Foto berhasil dipilih!", Toast.LENGTH_SHORT).show()
             }
@@ -65,64 +74,103 @@ class EditProfileActivity : AppCompatActivity() {
         binding.btnUbahFoto.setOnClickListener { pickImageLauncher.launch("image/*") }
         binding.cardUbahFoto.setOnClickListener { pickImageLauncher.launch("image/*") }
         binding.btnSimpan.setOnClickListener { simpanPerubahanProfil() }
-        binding.btnKembali.setOnClickListener { finish() }
     }
 
     private fun loadSavedProfileImage() {
         val sharedPref = getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
-        val savedUriStr = sharedPref.getString("profile_image_uri", null)
-        if (!savedUriStr.isNullOrEmpty()) {
-            try {
-                val uri = Uri.parse(savedUriStr)
-                imageUri = uri
-                binding.ivFotoProfil.setImageURI(uri)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-    }
+        val userId = BakeryStorageManager.dapatkanUserId(this)
+        val savedUserId = sharedPref.getString("current_user_id", null)
+        val sameUser = savedUserId == userId
+        val savedUriStr = if (sameUser) sharedPref.getString("profile_image_uri", null) else null
+        val savedName = if (sameUser) sharedPref.getString("profile_name", null) else null
+        val savedFullName = if (sameUser) sharedPref.getString("profile_full_name", null) else null
+        val savedEmail = if (sameUser) sharedPref.getString("profile_email", null) else null
+        val savedBio = if (sameUser) sharedPref.getString("profile_bio", null) else null
 
-    private fun saveImageToInternalStorage(uri: Uri): Uri? {
-        return try {
-            val inputStream = contentResolver.openInputStream(uri) ?: return null
-            val file = File(filesDir, "profile_image.jpg")
-            val outputStream = FileOutputStream(file)
-            inputStream.copyTo(outputStream)
-            inputStream.close()
-            outputStream.close()
-            Uri.fromFile(file)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
+        if (binding.etNamaLengkap.text.isNullOrEmpty() && !savedFullName.isNullOrEmpty()) {
+            binding.etNamaLengkap.setText(savedFullName)
+        }
+        if (binding.etUsername.text.isNullOrEmpty() && !savedName.isNullOrEmpty()) {
+            binding.etUsername.setText(savedName)
+        }
+        if (binding.etEmail.text.isNullOrEmpty() && !savedEmail.isNullOrEmpty()) {
+            binding.etEmail.setText(savedEmail)
+        }
+        if (binding.etBio.text.isNullOrEmpty() && !savedBio.isNullOrEmpty()) {
+            binding.etBio.setText(savedBio)
+        }
+
+        if (!savedUriStr.isNullOrEmpty()) {
+            persistentFotoStr = savedUriStr
+            ImageLoaderHelper.loadUserAvatar(
+                imageView = binding.ivFotoProfil,
+                fotoProfil = savedUriStr,
+                userId = userId,
+                username = savedName,
+                fallbackResId = R.drawable.circle_user_round,
+                isCurrentLoggedInUser = true
+            )
         }
     }
 
     private fun loadProfileData() {
         lifecycleScope.launch {
             try {
+                try {
+                    SupabaseClient.instance.auth.awaitInitialization()
+                } catch (_: Exception) {}
+
                 val currentUser = SupabaseClient.instance.auth.currentUserOrNull()
-                if (currentUser != null) {
-                    val userId = currentUser.id
+                val userId = currentUser?.id ?: BakeryStorageManager.dapatkanUserId(this@EditProfileActivity)
 
-                    val result = SupabaseClient.instance.from("users")
-                        .select { filter { eq("id", userId) } }
-                        .decodeList<JsonObject>()
+                var result = SupabaseClient.instance.from("users")
+                    .select { filter { eq("id", userId) } }
+                    .decodeList<JsonObject>()
 
-                    if (result.isNotEmpty()) {
-                        val userObj = result.first()
-                        val namaLengkap = userObj["nama_lengkap"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
-                        val username = userObj["username"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
-                        val bio = userObj["bio"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
-
-                        binding.etNamaLengkap.setText(namaLengkap)
-                        binding.etUsername.setText(username)
-                        binding.etBio.setText(bio)
-                    } else {
-                        binding.etUsername.setText(currentUser.email?.substringBefore("@") ?: "")
+                if (result.isEmpty() && currentUser != null) {
+                    val syncRes = BakeryStorageManager.sinkronkanUserKeTabelUsers(this@EditProfileActivity)
+                    if (syncRes.isSuccess) {
+                        result = SupabaseClient.instance.from("users")
+                            .select { filter { eq("id", userId) } }
+                            .decodeList<JsonObject>()
                     }
-
-                    binding.etEmail.setText(currentUser.email ?: "")
                 }
+
+                if (result.isNotEmpty()) {
+                    val userObj = result.first()
+                    val namaLengkap = userObj["nama_lengkap"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
+                    val username = userObj["username"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
+                    val bio = userObj["bio"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
+                    val foto = userObj["foto_profil"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+
+                    binding.etNamaLengkap.setText(namaLengkap)
+                    binding.etUsername.setText(username)
+                    binding.etBio.setText(bio)
+
+                    if (!foto.isNullOrEmpty() && !hasNewPhotoSelected) {
+                        persistentFotoStr = foto
+                        ImageLoaderHelper.loadUserAvatar(
+                            imageView = binding.ivFotoProfil,
+                            fotoProfil = foto,
+                            userId = userId,
+                            username = username,
+                            fallbackResId = R.drawable.circle_user_round,
+                            isCurrentLoggedInUser = true
+                        )
+                    }
+                } else {
+                    val metaUsername = currentUser?.userMetadata?.get("username")?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                    val metaNama = currentUser?.userMetadata?.get("nama_lengkap")?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                    binding.etNamaLengkap.setText(metaNama ?: metaUsername ?: "")
+                    binding.etUsername.setText(metaUsername ?: currentUser?.email?.substringBefore("@") ?: "")
+                }
+
+                val emailDisplay = currentUser?.email
+                    ?: getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE).getString("profile_email", "")
+                    ?: ""
+                binding.etEmail.setText(emailDisplay)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -144,33 +192,108 @@ class EditProfileActivity : AppCompatActivity() {
             usernameBaru = if (fullNameBaru.isNotEmpty()) fullNameBaru else "Baker"
         }
 
-        // Simpan ke Supabase DB (tunggu kompresi foto jika masih berjalan)
         lifecycleScope.launch {
             try {
                 compressJob?.join()
 
-                val sharedPref = getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
-                val editor = sharedPref.edit()
-                editor.putString("profile_name", usernameBaru)
-                editor.putString("profile_bio", bioBaru)
-                if (imageUri != null) {
-                    editor.putString("profile_image_uri", imageUri.toString())
-                }
-                editor.apply()
+                try {
+                    SupabaseClient.instance.auth.awaitInitialization()
+                } catch (_: Exception) {}
 
                 val currentUser = SupabaseClient.instance.auth.currentUserOrNull()
-                val userId = currentUser?.id ?: BakeryStorageManager.dapatkanUserId(this@EditProfileActivity)
-                val updatedData = buildJsonObject {
-                    put("nama_lengkap", fullNameBaru)
+                val savedId = getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                    .getString("current_user_id", null)
+                val userId = currentUser?.id ?: savedId
+                    ?: throw IllegalStateException("Sesi login tidak ditemukan. Silakan login ulang.")
+                val emailUser = currentUser?.email
+                    ?: getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                        .getString("profile_email", "")
+                        .orEmpty()
+
+                val syncRes = BakeryStorageManager.sinkronkanUserKeTabelUsers(
+                    context = this@EditProfileActivity,
+                    preferredUsername = usernameBaru,
+                    preferredNamaLengkap = fullNameBaru.ifEmpty { usernameBaru },
+                    explicitUserId = userId,
+                    explicitEmail = emailUser
+                )
+                if (syncRes.isFailure) {
+                    throw syncRes.exceptionOrNull()
+                        ?: IllegalStateException("Gagal menyinkronkan profil ke tabel users.")
+                }
+
+                var fotoFinalUntukDb = if (hasNewPhotoSelected) {
+                    persistentFotoStr ?: imageUri?.toString()
+                } else {
+                    persistentFotoStr
+                }
+
+                fun buildUpdatePayload(fotoStr: String?, includePhoto: Boolean): JsonObject = buildJsonObject {
+                    put("nama_lengkap", fullNameBaru.ifEmpty { usernameBaru })
                     put("username", usernameBaru)
                     put("bio", bioBaru)
-                    if (imageUri != null) {
-                        put("foto_profil", imageUri.toString())
+                    if (includePhoto && !fotoStr.isNullOrBlank()) {
+                        put("foto_profil", fotoStr)
                     }
                 }
-                SupabaseClient.instance.from("users").update(updatedData) {
-                    filter { eq("id", userId) }
+
+                var updatedRows = try {
+                    SupabaseClient.instance.from("users").update(
+                        buildUpdatePayload(fotoFinalUntukDb, includePhoto = hasNewPhotoSelected)
+                    ) {
+                        filter { eq("id", userId) }
+                        select()
+                    }.decodeList<JsonObject>()
+                } catch (eTooLong: Exception) {
+                    if (BakeryStorageManager.isValueTooLongError(eTooLong) && hasNewPhotoSelected && imageUri != null) {
+                        fotoFinalUntukDb = imageUri.toString()
+                        SupabaseClient.instance.from("users").update(
+                            buildUpdatePayload(fotoFinalUntukDb, includePhoto = true)
+                        ) {
+                            filter { eq("id", userId) }
+                            select()
+                        }.decodeList<JsonObject>()
+                    } else {
+                        throw eTooLong
+                    }
                 }
+
+                if (updatedRows.isEmpty()) {
+                    val upsertPayload = buildJsonObject {
+                        put("id", userId)
+                        put("email", emailUser.ifEmpty { "${userId.take(8)}@bakerys.local" })
+                        put("nama_lengkap", fullNameBaru.ifEmpty { usernameBaru })
+                        put("username", usernameBaru)
+                        put("bio", bioBaru)
+                        put("password", "supabase_auth_managed")
+                        put("role", "user")
+                        put("satuan_pengukuran", "metric")
+                        if (!fotoFinalUntukDb.isNullOrBlank()) {
+                            put("foto_profil", fotoFinalUntukDb)
+                        }
+                    }
+                    updatedRows = SupabaseClient.instance.from("users").upsert(upsertPayload) {
+                        onConflict = "id"
+                        select()
+                    }.decodeList<JsonObject>()
+                }
+
+                if (updatedRows.isEmpty()) {
+                    throw IllegalStateException("Perubahan profil tidak tersimpan di database (0 baris ter-update).")
+                }
+
+                val sharedPref = getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                val editor = sharedPref.edit()
+                    .putString("current_user_id", userId)
+                    .putString("profile_name", usernameBaru)
+                    .putString("profile_full_name", fullNameBaru.ifEmpty { usernameBaru })
+                    .putString("profile_bio", bioBaru)
+                val fotoSimpanLokal = fotoFinalUntukDb ?: imageUri?.toString()
+                if (!fotoSimpanLokal.isNullOrBlank()) {
+                    editor.putString("profile_image_uri", fotoSimpanLokal)
+                    ImageLoaderHelper.invalidateKey(fotoSimpanLokal)
+                }
+                editor.apply()
 
                 Toast.makeText(this@EditProfileActivity, "Profil berhasil diperbarui!", Toast.LENGTH_SHORT).show()
                 finish()
@@ -178,8 +301,14 @@ class EditProfileActivity : AppCompatActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e("EDIT_PROFILE_ERROR", "Error: ${e.message}")
-                Toast.makeText(this@EditProfileActivity, "Gagal memperbarui profil: ${e.message}", Toast.LENGTH_SHORT).show()
+                android.util.Log.e("EDIT_PROFILE_ERROR", "Error: ${e.message}", e)
+                val msgLower = e.message?.lowercase().orEmpty()
+                val pesan = if (msgLower.contains("username") && (msgLower.contains("23505") || msgLower.contains("duplicate") || msgLower.contains("unique"))) {
+                    "Username '$usernameBaru' sudah digunakan pengguna lain. Silakan pilih username lain."
+                } else {
+                    "Gagal memperbarui profil: ${e.message}"
+                }
+                Toast.makeText(this@EditProfileActivity, pesan, Toast.LENGTH_LONG).show()
             } finally {
                 binding.btnSimpan.isEnabled = true
                 binding.btnSimpan.text = "Simpan Perubahan"

@@ -33,6 +33,7 @@ class UnggahFragment : Fragment() {
 
     // --- State Unggah Postingan (Sudah Ada) ---
     private var imageUri: Uri? = null
+    private var postPersistentImageUrl: String? = null
     private var draftIdEdit: Int? = null
     private var draftImageRes: Int? = null
 
@@ -44,6 +45,7 @@ class UnggahFragment : Fragment() {
 
     // --- State Unggah Resep (Baru) ---
     private var resepImageUri: Uri? = null
+    private var resepPersistentImageUrl: String? = null
     private var listKategori = listOf<Kategori>()
     private var draftResepIdEdit: String? = null
     private var draftResepJudulAsal: String? = null
@@ -74,49 +76,65 @@ class UnggahFragment : Fragment() {
     private lateinit var btnTabUnggahPostingan: MaterialButton
     private lateinit var tvJudulHalamanUnggah: TextView
 
-    // Launcher Foto Postingan (kompresi di Dispatchers.IO agar UI tidak macet)
+    // Launcher Foto Postingan (kompresi & persisten di Dispatchers.IO agar UI tidak macet)
     private val pickImageLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
             val ctx = context ?: return@registerForActivityResult
             imageUri = uri
+            postPersistentImageUrl = null
             draftImageRes = null
             ivPreviewFoto.setImageURI(uri)
             ivPreviewFoto.scaleType = ImageView.ScaleType.CENTER_CROP
             ivPreviewFoto.imageTintList = null
             postCompressJob?.cancel()
             postCompressJob = viewLifecycleOwner.lifecycleScope.launch {
-                val compressed = BakeryStorageManager.kompresDanSimpanGambar(
-                    ctx, uri, "post_${System.currentTimeMillis()}.jpg"
+                val (localUri, persistentStr) = BakeryStorageManager.siapkanGambarPersisten(
+                    context = ctx,
+                    uri = uri,
+                    folder = "postingan",
+                    fileName = "post_${System.currentTimeMillis()}.jpg",
+                    isAvatar = false
                 )
-                if (compressed != null) {
-                    imageUri = compressed
-                    if (isAdded) ivPreviewFoto.setImageURI(compressed)
+                if (localUri != null) {
+                    imageUri = localUri
+                    if (isAdded) ivPreviewFoto.setImageURI(localUri)
+                }
+                if (!persistentStr.isNullOrBlank()) {
+                    postPersistentImageUrl = persistentStr
                 }
                 if (isAdded) Toast.makeText(ctx, "Foto berhasil dipilih!", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    // Launcher Foto Resep (kompresi di Dispatchers.IO agar UI tidak macet)
+    // Launcher Foto Resep (kompresi & persisten di Dispatchers.IO agar UI tidak macet)
     private val pickResepImageLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
             val ctx = context ?: return@registerForActivityResult
             resepImageUri = uri
+            resepPersistentImageUrl = null
             ivPreviewFotoResep.setImageURI(uri)
             ivPreviewFotoResep.scaleType = ImageView.ScaleType.CENTER_CROP
             ivPreviewFotoResep.imageTintList = null
             resepCompressJob?.cancel()
             resepCompressJob = viewLifecycleOwner.lifecycleScope.launch {
-                val compressed = BakeryStorageManager.kompresDanSimpanGambar(
-                    ctx, uri, "resep_${System.currentTimeMillis()}.jpg"
+                val (localUri, persistentStr) = BakeryStorageManager.siapkanGambarPersisten(
+                    context = ctx,
+                    uri = uri,
+                    folder = "resep",
+                    fileName = "resep_${System.currentTimeMillis()}.jpg",
+                    isAvatar = false
                 )
-                if (compressed != null) {
-                    resepImageUri = compressed
-                    if (isAdded) ivPreviewFotoResep.setImageURI(compressed)
+                if (localUri != null) {
+                    resepImageUri = localUri
+                    if (isAdded) ivPreviewFotoResep.setImageURI(localUri)
+                }
+                if (!persistentStr.isNullOrBlank()) {
+                    resepPersistentImageUrl = persistentStr
                 }
                 if (isAdded) Toast.makeText(ctx, "Foto resep berhasil dipilih!", Toast.LENGTH_SHORT).show()
             }
@@ -461,10 +479,32 @@ class UnggahFragment : Fragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                // Pastikan kompresi gambar selesai sebelum publikasi
+                // Pastikan kompresi & encoding/upload gambar selesai sebelum publikasi
                 resepCompressJob?.join()
-                val finalResep = resepBaru.copy(gambar = resepImageUri?.toString())
-                val newId = BakeryStorageManager.publikasikanResep(finalResep, listBahan, listLangkah)
+                val ctx = requireContext()
+                val currentUri = resepImageUri
+                if (currentUri != null && resepPersistentImageUrl.isNullOrBlank()) {
+                    val (localUri, persistentStr) = BakeryStorageManager.siapkanGambarPersisten(
+                        context = ctx,
+                        uri = currentUri,
+                        folder = "resep",
+                        fileName = "resep_${System.currentTimeMillis()}.jpg",
+                        isAvatar = false
+                    )
+                    if (localUri != null) resepImageUri = localUri
+                    if (!persistentStr.isNullOrBlank()) resepPersistentImageUrl = persistentStr
+                }
+
+                val gambarFinalUntukDb = resepPersistentImageUrl ?: resepImageUri?.toString()
+                val finalResep = resepBaru.copy(gambar = gambarFinalUntukDb)
+                val publishResult = BakeryStorageManager.publikasikanResepResult(
+                    resep = finalResep,
+                    listBahan = listBahan,
+                    listLangkah = listLangkah,
+                    context = ctx,
+                    localFallbackGambar = resepImageUri?.toString()
+                )
+                val newId = publishResult.getOrNull()
                 if (newId != null && newId > 0) {
                     // Optimistic UI: langsung tambahkan ke cache Beranda di urutan paling atas
                     val deskripsiCard = if (waktuPanggang != null && waktuPanggang > 0) {
@@ -479,9 +519,9 @@ class UnggahFragment : Fragment() {
                             id = newId,
                             judul = judul,
                             deskripsi = deskripsiCard,
-                            gambar = if (resepImageUri == null) dapatkanGambarResepSesuai(judul) else null,
+                            gambar = if (gambarFinalUntukDb.isNullOrBlank()) dapatkanGambarResepSesuai(judul) else null,
                             imageUri = resepImageUri,
-                            fotoUrl = resepImageUri?.toString(),
+                            fotoUrl = gambarFinalUntukDb,
                             tentang = deskripsi,
                             waktuPanggang = waktuPanggang,
                             porsi = porsi.ifEmpty { null }
@@ -490,7 +530,6 @@ class UnggahFragment : Fragment() {
 
                     // Hapus draft resep dari database Supabase jika berasal dari draft atau ada draft yang sama
                     try {
-                        val ctx = requireContext()
                         BakeryStorageManager.hapusDraftResep(draftResepIdEdit, draftResepJudulAsal ?: judul, ctx)
                         if (draftResepJudulAsal != null && !draftResepJudulAsal.equals(judul, ignoreCase = true)) {
                             BakeryStorageManager.hapusDraftResep(null, judul, ctx)
@@ -501,8 +540,8 @@ class UnggahFragment : Fragment() {
                         Log.e("UNGGAH_RESEP", "Gagal hapus draft resep setelah publikasi: ${e.message}")
                     }
 
-                    NotifikasiBottomSheet.tambahNotif("Resep '${judul}' berhasil dipublikasikan ke Beranda!", requireContext())
-                    Toast.makeText(requireContext(), "Resep berhasil dipublikasikan!", Toast.LENGTH_SHORT).show()
+                    NotifikasiBottomSheet.tambahNotif("Resep '${judul}' berhasil dipublikasikan ke Beranda!", ctx)
+                    Toast.makeText(ctx, "Resep berhasil dipublikasikan!", Toast.LENGTH_SHORT).show()
                     resetFormResep()
 
                     // Navigasi ke Beranda
@@ -510,7 +549,9 @@ class UnggahFragment : Fragment() {
                         ?.replace(R.id.fragment_container, BerandaFragment())
                         ?.commit()
                 } else {
-                    Toast.makeText(requireContext(), "Gagal mempublikasikan resep ke database.", Toast.LENGTH_SHORT).show()
+                    val errMsg = publishResult.exceptionOrNull()?.message
+                        ?: "Gagal mempublikasikan resep ke database."
+                    Toast.makeText(ctx, errMsg, Toast.LENGTH_LONG).show()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -565,6 +606,19 @@ class UnggahFragment : Fragment() {
             try {
                 resepCompressJob?.join()
                 val ctx = requireContext()
+                val validUserId = BakeryStorageManager.pastikanUserTerdaftarDiTabelUsers(ctx).getOrElse { currentUserId }
+                val currentUri = resepImageUri
+                if (currentUri != null && resepPersistentImageUrl.isNullOrBlank()) {
+                    val (localUri, persistentStr) = BakeryStorageManager.siapkanGambarPersisten(
+                        context = ctx,
+                        uri = currentUri,
+                        folder = "resep",
+                        fileName = "resep_draft_${System.currentTimeMillis()}.jpg",
+                        isAvatar = false
+                    )
+                    if (localUri != null) resepImageUri = localUri
+                    if (!persistentStr.isNullOrBlank()) resepPersistentImageUrl = persistentStr
+                }
                 // Jika sedang mengedit draft yang sudah ada, hapus draft lama agar tidak duplikat
                 if (draftResepIdEdit != null || !draftResepJudulAsal.isNullOrBlank()) {
                     try {
@@ -573,7 +627,10 @@ class UnggahFragment : Fragment() {
                         throw e
                     } catch (_: Exception) {}
                 }
-                val finalDraft = draft.copy(gambar = resepImageUri?.toString())
+                val finalDraft = draft.copy(
+                    user_id = validUserId,
+                    gambar = resepPersistentImageUrl ?: resepImageUri?.toString()
+                )
                 val berhasil = BakeryStorageManager.simpanDraftResep(finalDraft)
                 if (berhasil) {
                     Toast.makeText(ctx, "Draft resep berhasil disimpan!", Toast.LENGTH_SHORT).show()
@@ -613,6 +670,7 @@ class UnggahFragment : Fragment() {
         etBahanPengganti.setText("")
         etLangkahMemasak.setText("")
         resepImageUri = null
+        resepPersistentImageUrl = null
         ivPreviewFotoResep.setImageResource(android.R.drawable.ic_menu_camera)
         ivPreviewFotoResep.scaleType = ImageView.ScaleType.CENTER
         ivPreviewFotoResep.imageTintList = ColorStateList.valueOf(Color.parseColor("#802C3E"))
@@ -650,26 +708,29 @@ class UnggahFragment : Fragment() {
 
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    // Tunggu kompresi background jika masih berjalan
+                    // Tunggu kompresi & persisten gambar jika masih berjalan
                     postCompressJob?.join()
 
-                    // Pastikan URI gambar persisten & terkompresi di Dispatchers.IO
-                    var gambarFinal = imageUri?.toString() ?: ""
                     val currentUri = imageUri
-                    if (currentUri != null && gambarFinal.startsWith("content://")) {
-                        val compressed = BakeryStorageManager.kompresDanSimpanGambar(
-                            currentCtx, currentUri, "post_${System.currentTimeMillis()}.jpg"
+                    if (currentUri != null && postPersistentImageUrl.isNullOrBlank()) {
+                        val (localUri, persistentStr) = BakeryStorageManager.siapkanGambarPersisten(
+                            context = currentCtx,
+                            uri = currentUri,
+                            folder = "postingan",
+                            fileName = "post_${System.currentTimeMillis()}.jpg",
+                            isAvatar = false
                         )
-                        if (compressed != null) {
-                            imageUri = compressed
-                            gambarFinal = compressed.toString()
-                        }
+                        if (localUri != null) imageUri = localUri
+                        if (!persistentStr.isNullOrBlank()) postPersistentImageUrl = persistentStr
                     }
+
+                    val gambarFinal = postPersistentImageUrl ?: imageUri?.toString() ?: ""
 
                     BakeryStorageManager.simpanPostinganKeSupabase(
                         caption = caption,
                         gambarUrl = gambarFinal,
-                        context = currentCtx
+                        context = currentCtx,
+                        localFallbackUrl = imageUri?.toString()
                     ) { berhasil, errorMsg ->
                         activity?.runOnUiThread {
                             if (isAdded) {
@@ -691,8 +752,8 @@ class UnggahFragment : Fragment() {
                                     id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
                                     title = caption,
                                     description = "",
-                                    imageUri = imageUri,
-                                    imageResId = if (imageUri == null) (draftImageRes ?: R.drawable.cookies) else null
+                                    imageUri = if (gambarFinal.isNotBlank()) Uri.parse(gambarFinal) else imageUri,
+                                    imageResId = if (gambarFinal.isBlank() && imageUri == null) (draftImageRes ?: R.drawable.cookies) else null
                                 )
                                 RecipeRepository.recipeList.add(0, postBaru)
 
@@ -794,12 +855,18 @@ class UnggahFragment : Fragment() {
                 val gambarStr = bundle.getString("EXTRA_DRAFT_RESEP_GAMBAR")
                 if (!gambarStr.isNullOrEmpty()) {
                     try {
+                        resepPersistentImageUrl = gambarStr
                         resepImageUri = Uri.parse(gambarStr)
-                        ivPreviewFotoResep.setImageURI(resepImageUri)
+                        ImageLoaderHelper.loadImage(
+                            imageView = ivPreviewFotoResep,
+                            source = gambarStr,
+                            fallbackResId = android.R.drawable.ic_menu_camera
+                        )
                         ivPreviewFotoResep.scaleType = ImageView.ScaleType.CENTER_CROP
                         ivPreviewFotoResep.imageTintList = null
                     } catch (e: Exception) {
                         resepImageUri = null
+                        resepPersistentImageUrl = null
                     }
                 }
 
@@ -844,12 +911,18 @@ class UnggahFragment : Fragment() {
 
                 if (!draftUriString.isNullOrEmpty()) {
                     try {
+                        postPersistentImageUrl = draftUriString
                         imageUri = Uri.parse(draftUriString)
-                        ivPreviewFoto.setImageURI(imageUri)
+                        ImageLoaderHelper.loadImage(
+                            imageView = ivPreviewFoto,
+                            source = draftUriString,
+                            fallbackResId = android.R.drawable.ic_menu_camera
+                        )
                         ivPreviewFoto.scaleType = ImageView.ScaleType.CENTER_CROP
                         ivPreviewFoto.imageTintList = null
                     } catch (e: Exception) {
                         imageUri = null
+                        postPersistentImageUrl = null
                     }
                 } else if (imgResBundle != 0) {
                     ivPreviewFoto.setImageResource(imgResBundle)
@@ -864,6 +937,7 @@ class UnggahFragment : Fragment() {
         etCaption.error = null
         etCaption.setText("")
         imageUri = null
+        postPersistentImageUrl = null
         draftIdEdit = null
         draftImageRes = null
         arguments?.clear()

@@ -54,27 +54,18 @@ class ResepAdapter(private val listResep: List<ResepModel>) :
             holder.tvWaktuLevel?.visibility = View.GONE
         }
 
-        // Pasang gambar kue secara dinamik dengan pengamanan SecurityException
-        var gambarBerhasil = false
-        val targetUriStr = item.fotoUrl ?: item.imageUri?.toString()
-        if (!targetUriStr.isNullOrEmpty()) {
-            try {
-                holder.imgKue?.setImageURI(Uri.parse(targetUriStr))
-                if (holder.imgKue?.drawable != null) {
-                    gambarBerhasil = true
-                }
-            } catch (e: Exception) {
-                gambarBerhasil = false
-            }
+        // Pasang gambar kue secara konsisten (mendukung URL HTTP/HTTPS, Base64 Data URI, file lokal, & content URI)
+        val fallbackResId = if (item.gambar != null && item.gambar != 0 && item.gambar != R.drawable.dubai) {
+            item.gambar
+        } else {
+            dapatkanGambarResepSesuai(item.judul, item.gambar)
         }
-        if (!gambarBerhasil) {
-            val resId = if (item.gambar != null && item.gambar != 0 && item.gambar != R.drawable.dubai) {
-                item.gambar
-            } else {
-                dapatkanGambarResepSesuai(item.judul, item.gambar)
-            }
-            holder.imgKue?.setImageResource(resId)
-        }
+        ImageLoaderHelper.loadImage(
+            imageView = holder.imgKue,
+            source = item.fotoUrl,
+            fallbackResId = fallbackResId,
+            localUri = item.imageUri
+        )
 
         // Animasi kartu resep muncul halus saat di-scroll
         holder.itemView.alpha = 0f

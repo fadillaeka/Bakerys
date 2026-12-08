@@ -16,7 +16,8 @@ data class ResepModel(
     val tentang: String = "",
     val waktuPanggang: Int? = null,
     val porsi: String? = null,
-    var likeCount: Int = 0
+    var likeCount: Int = 0,
+    val createdAt: String? = null
 )
 
 fun dapatkanGambarResepSesuai(judul: String, fallback: Int? = null): Int {
@@ -44,7 +45,7 @@ fun dapatkanGambarResepSesuai(judul: String, fallback: Int? = null): Int {
         j.contains("gajah") || j.contains("kuping") -> R.drawable.gajah
         j.contains("classic cookies") -> R.drawable.cookies
         j.contains("dubai") -> R.drawable.dubai
-        j.contains("cookie") || j.contains("cookies") -> R.drawable.cookies
+        j.contains("cookie") || j.contains("cookies") || j.contains("kuki") -> R.drawable.cookies
         j.contains("cake") -> R.drawable.rainbow
         j.contains("bread") || j.contains("roti") -> R.drawable.sourdough1
         else -> fallback ?: R.drawable.dubai

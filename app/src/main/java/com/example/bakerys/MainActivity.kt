@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
@@ -235,6 +236,12 @@ class MainActivity : AppCompatActivity() {
     private fun cekKoneksiDatabase() {
         lifecycleScope.launch {
             try {
+                try {
+                    SupabaseClient.instance.auth.awaitInitialization()
+                } catch (_: Exception) {}
+                if (SupabaseClient.instance.auth.currentUserOrNull() != null) {
+                    BakeryStorageManager.pastikanUserTerdaftarDiTabelUsers(this@MainActivity)
+                }
                 val listKategori = SupabaseClient.instance.from("kategori")
                     .select()
                     .decodeList<Kategori>()
@@ -267,12 +274,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun logoutUser() {
-        Toast.makeText(this, "Berhasil Log Out", Toast.LENGTH_SHORT).show()
-        val intent = Intent(this, WelcomeActivity::class.java)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        startActivity(intent)
-        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
-        finish()
+        lifecycleScope.launch {
+            try {
+                SupabaseClient.instance.auth.signOut()
+            } catch (_: Exception) {}
+            BakeryStorageManager.bersihkanCacheSesiLokal(this@MainActivity)
+            Toast.makeText(this@MainActivity, "Berhasil Log Out", Toast.LENGTH_SHORT).show()
+            val intent = Intent(this@MainActivity, WelcomeActivity::class.java)
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            startActivity(intent)
+            overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
+            finish()
+        }
     }
 
     // MEMBUKA UNGGAH FRAGMENT DENGAN DATA DRAFT POSTINGAN

@@ -30,26 +30,17 @@ class TersimpanAdapter(
     override fun onBindViewHolder(holder: TersimpanViewHolder, position: Int) {
         val recipe = bookmarkedList[position]
 
-        try {
-            var imageLoaded = false
-            if (recipe.imageUri != null) {
-                holder.ivThumb.setImageURI(recipe.imageUri)
-                if (holder.ivThumb.drawable != null) {
-                    imageLoaded = true
-                }
-            }
-            if (!imageLoaded) {
-                val resId = if (recipe.imageResId != null && recipe.imageResId != 0 && recipe.imageResId != R.drawable.dubai) {
-                    recipe.imageResId
-                } else {
-                    dapatkanGambarResepSesuai(recipe.title, recipe.imageResId)
-                }
-                holder.ivThumb.setImageResource(resId)
-            }
-        } catch (e: Exception) {
-            val resId = dapatkanGambarResepSesuai(recipe.title, recipe.imageResId)
-            holder.ivThumb.setImageResource(resId)
+        val resId = if (recipe.imageResId != null && recipe.imageResId != 0 && recipe.imageResId != R.drawable.dubai) {
+            recipe.imageResId
+        } else {
+            dapatkanGambarResepSesuai(recipe.title, recipe.imageResId)
         }
+        ImageLoaderHelper.loadImage(
+            imageView = holder.ivThumb,
+            source = recipe.imageUri?.toString(),
+            fallbackResId = resId,
+            localUri = recipe.imageUri
+        )
 
         holder.btnRemove.setOnClickListener {
             onRemoveBookmark(recipe, holder.adapterPosition)

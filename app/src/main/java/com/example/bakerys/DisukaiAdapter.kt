@@ -36,27 +36,17 @@ class DisukaiAdapter(
         holder.tvJudul.text = item.judul
         holder.tvDeskripsi.text = item.deskripsi
 
-        try {
-            var imageLoaded = false
-            val uriStr = item.fotoUrl ?: item.imageUri?.toString()
-            if (!uriStr.isNullOrEmpty()) {
-                holder.ivGambar.setImageURI(Uri.parse(uriStr))
-                if (holder.ivGambar.drawable != null) {
-                    imageLoaded = true
-                }
-            }
-            if (!imageLoaded) {
-                val resId = if (item.gambar != null && item.gambar != 0 && item.gambar != R.drawable.dubai) {
-                    item.gambar
-                } else {
-                    dapatkanGambarResepSesuai(item.judul, item.gambar)
-                }
-                holder.ivGambar.setImageResource(resId)
-            }
-        } catch (e: Exception) {
-            val resId = dapatkanGambarResepSesuai(item.judul, item.gambar)
-            holder.ivGambar.setImageResource(resId)
+        val resId = if (item.gambar != null && item.gambar != 0 && item.gambar != R.drawable.dubai) {
+            item.gambar
+        } else {
+            dapatkanGambarResepSesuai(item.judul, item.gambar)
         }
+        ImageLoaderHelper.loadImage(
+            imageView = holder.ivGambar,
+            source = item.fotoUrl,
+            fallbackResId = resId,
+            localUri = item.imageUri
+        )
 
         // 1. Klik Kartu Resep -> Pindah ke DetailResepActivity
         val bukaDetail = View.OnClickListener {

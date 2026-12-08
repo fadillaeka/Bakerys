@@ -33,27 +33,17 @@ class DraftAdapter(
 
         holder.tvJudulDraft.text = recipe.title
 
-        // Pasang gambar draft dengan proteksi SecurityException
-        var imgLoaded = false
-        val uri = recipe.imageUri
-        if (uri != null) {
-            try {
-                holder.imgDraft.setImageURI(uri)
-                if (holder.imgDraft.drawable != null) {
-                    imgLoaded = true
-                }
-            } catch (e: Exception) {
-                imgLoaded = false
-            }
+        val fallbackResId = if (recipe.imageResId != null && recipe.imageResId != 0) {
+            recipe.imageResId
+        } else {
+            R.drawable.bakery_mark
         }
-
-        if (!imgLoaded) {
-            if (recipe.imageResId != null && recipe.imageResId != 0) {
-                holder.imgDraft.setImageResource(recipe.imageResId)
-            } else {
-                holder.imgDraft.setImageResource(R.drawable.bakery_mark)
-            }
-        }
+        ImageLoaderHelper.loadImage(
+            imageView = holder.imgDraft,
+            source = recipe.imageUri?.toString(),
+            fallbackResId = fallbackResId,
+            localUri = recipe.imageUri
+        )
 
         // Aksi Tombol Hapus Draft dengan Konfirmasi
         holder.btnHapusDraft?.setOnClickListener {

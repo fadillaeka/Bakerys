@@ -220,6 +220,7 @@
                     android:layout_height="210dp">
 
                     <ImageView
+                        android:id="@+id/ivBakeOfTheDay"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:scaleType="centerCrop"
@@ -268,6 +269,7 @@
                     android:padding="16dp">
 
                     <TextView
+                        android:id="@+id/tvBakeOfTheDayWaktu"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="⏱️ 1h 15m active  •  Intermediate"
@@ -276,6 +278,7 @@
                         android:textStyle="bold" />
 
                     <TextView
+                        android:id="@+id/tvBakeOfTheDayJudul"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
@@ -285,6 +288,7 @@
                         android:textStyle="bold" />
 
                     <TextView
+                        android:id="@+id/tvBakeOfTheDayDeskripsi"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -23,6 +24,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.PopupMenu
+import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -35,6 +37,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import android.util.Log
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class BerandaFragment : Fragment() {
 
@@ -42,6 +48,10 @@ class BerandaFragment : Fragment() {
     private lateinit var adapterResep: ResepAdapter
     private lateinit var etSearch: EditText
     private lateinit var cardBakeOfTheDay: MaterialCardView
+    private var ivBakeOfTheDay: ImageView? = null
+    private var tvBakeOfTheDayWaktu: TextView? = null
+    private var tvBakeOfTheDayJudul: TextView? = null
+    private var tvBakeOfTheDayDeskripsi: TextView? = null
     private var floatingAnimator: ObjectAnimator? = null
     private var shimmerAnimator: ObjectAnimator? = null
     private var bellAnimator: ObjectAnimator? = null
@@ -86,29 +96,26 @@ class BerandaFragment : Fragment() {
             bottomSheet.show(parentFragmentManager, "NotifikasiBottomSheet")
         }
 
-        // 2. Inisialisasi & Listener Kartu Utama Bake of the Day (Dubai Chewy Cookies)
+        // 2. Inisialisasi Kartu Utama Bake of the Day (Dinamis sesuai resep terbaru / rotasi harian)
         cardBakeOfTheDay = view.findViewById(R.id.cardBakeOfTheDay)
-        cardBakeOfTheDay.setOnClickListener {
-            val intent = Intent(requireContext(), DetailResepActivity::class.java).apply {
-                putExtra("EXTRA_JUDUL", "Dubai Chewy Cookies")
-                putExtra("EXTRA_GAMBAR", R.drawable.dubai)
-                putExtra("EXTRA_WAKTU", "⏱️ 1h 15m active")
-                putExtra("EXTRA_TENTANG", "Terbuat dari marshmallow yang dilelehkan dan dicampur dengan bubuk kakao, menghasilkan tekstur yang kenyal dan elastis.")
-            }
-            startActivity(intent)
-        }
+        ivBakeOfTheDay = view.findViewById(R.id.ivBakeOfTheDay)
+        tvBakeOfTheDayWaktu = view.findViewById(R.id.tvBakeOfTheDayWaktu)
+        tvBakeOfTheDayJudul = view.findViewById(R.id.tvBakeOfTheDayJudul)
+        tvBakeOfTheDayDeskripsi = view.findViewById(R.id.tvBakeOfTheDayDeskripsi)
 
         // 3. Set Up RecyclerView Resep
         rvTren = view.findViewById(R.id.rvKueTren)
         rvTren.layoutManager = GridLayoutManager(requireContext(), 2)
-        if (daftarSemuaResep.isEmpty()) {
-            if (RecipeRepository.berandaResepCache.isNotEmpty()) {
-                daftarSemuaResep.addAll(RecipeRepository.berandaResepCache)
-            } else {
-                daftarSemuaResep.addAll(semuaDataResep)
-            }
+        val initialSource = if (RecipeRepository.berandaResepCache.isNotEmpty()) {
+            RecipeRepository.berandaResepCache + semuaDataResep
+        } else {
+            semuaDataResep
         }
-        adapterResep = ResepAdapter(daftarSemuaResep)
+        daftarSemuaResep.clear()
+        daftarSemuaResep.addAll(bersihkanDaftarResepBeranda(requireContext(), initialSource))
+
+        perbaruiBakeOfTheDay(daftarSemuaResep.toList())
+        adapterResep = ResepAdapter(daftarSemuaResep.toList())
         rvTren.adapter = adapterResep
 
         // 4. Jalankan Animasi Halaman Beranda
@@ -391,8 +398,105 @@ class BerandaFragment : Fragment() {
             .start()
     }
 
+    private fun normalisasiJudul(judul: String): String {
+        return judul.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+    }
+
+    private fun isBakeOfTheDayOnlyTitle(judul: String): Boolean {
+        return normalisasiJudul(judul) == "dubai chewy cookies"
+    }
+
+    private fun memilikiSumberUriValid(ctx: Context?, item: ResepModel): Boolean {
+        val uriStr = item.fotoUrl?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+            ?: item.imageUri?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+            ?: return false
+
+        return when {
+            uriStr.startsWith("http://", ignoreCase = true) ||
+                uriStr.startsWith("https://", ignoreCase = true) -> true
+            uriStr.startsWith("data:image", ignoreCase = true) -> {
+                val commaIdx = uriStr.indexOf(',')
+                commaIdx != -1 && (uriStr.length - commaIdx) > 16
+            }
+            uriStr.startsWith("file://", ignoreCase = true) || uriStr.startsWith("/") -> {
+                val path = if (uriStr.startsWith("file://", ignoreCase = true)) {
+                    try { Uri.parse(uriStr).path } catch (_: Exception) { null }
+                } else {
+                    uriStr
+                }
+                !path.isNullOrEmpty() && File(path).let { it.exists() && it.length() > 0L }
+            }
+            uriStr.startsWith("content://", ignoreCase = true) -> {
+                if (ctx == null) {
+                    false
+                } else {
+                    try {
+                        ctx.contentResolver.openInputStream(Uri.parse(uriStr))?.use { true } ?: false
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            }
+            else -> false
+        }
+    }
+
+    private fun bersihkanDaftarResepBeranda(ctx: Context?, rawList: List<ResepModel>): List<ResepModel> {
+        val catalogMap = semuaDataResep.associateBy { normalisasiJudul(it.judul) }
+        val seenIds = HashSet<Long>()
+        val seenTitles = HashSet<String>()
+        val cleaned = mutableListOf<ResepModel>()
+
+        for (raw in rawList) {
+            val normTitle = normalisasiJudul(raw.judul)
+            if (normTitle.isEmpty()) continue
+            // Bake of the Day tidak boleh disisipkan ke daftar grid Beranda
+            if (isBakeOfTheDayOnlyTitle(raw.judul)) continue
+            if (raw.id != null && raw.id!! > 0L && seenIds.contains(raw.id!!)) continue
+            if (seenTitles.contains(normTitle)) continue
+
+            val catalogMatch = catalogMap[normTitle]
+            val hasValidUri = memilikiSumberUriValid(ctx, raw)
+
+            val sanitizedItem = if (catalogMatch != null) {
+                if (hasValidUri) {
+                    raw.copy(
+                        judul = catalogMatch.judul,
+                        gambar = catalogMatch.gambar
+                    )
+                } else {
+                    raw.copy(
+                        judul = catalogMatch.judul,
+                        gambar = catalogMatch.gambar,
+                        fotoUrl = null,
+                        imageUri = null
+                    )
+                }
+            } else {
+                val hasValidCustomDrawable = raw.gambar != null && raw.gambar != 0 && raw.gambar != R.drawable.dubai
+                if (!hasValidUri && !hasValidCustomDrawable) {
+                    // Singkirkan kartu tanpa foto valid atau yang hanya memakai fallback salah/tertukar
+                    continue
+                }
+                if (hasValidUri) {
+                    raw.copy(gambar = null)
+                } else {
+                    raw
+                }
+            }
+
+            if (sanitizedItem.id != null && sanitizedItem.id!! > 0L) {
+                seenIds.add(sanitizedItem.id!!)
+            }
+            seenTitles.add(normTitle)
+            cleaned.add(sanitizedItem)
+        }
+        return cleaned
+    }
+
     private fun updateDataResep(newData: List<ResepModel>) {
-        adapterResep = ResepAdapter(newData)
+        val safeList = bersihkanDaftarResepBeranda(context, newData)
+        adapterResep = ResepAdapter(safeList)
         rvTren.adapter = adapterResep
 
         // Animasi transisi halus setiap kali daftar resep diperbarui (klik kategori/filter)
@@ -427,18 +531,19 @@ class BerandaFragment : Fragment() {
                         val dbIds = resepDb.mapNotNull { it.id }
                         val sukaMap = BakeryStorageManager.ambilRingkasanSukaResep(ctx, dbIds)
                         val hasilGabung = mutableListOf<ResepModel>()
+                        val catalogTitles = semuaDataResep.mapTo(HashSet()) { normalisasiJudul(it.judul) }
 
                         // 1. Resep buatan pengguna yang baru dipublikasikan: tampil paling atas di bawah Bake of the Day
                         val resepUserPublikasi = resepDb.filter { dbItem ->
-                            semuaDataResep.none { it.judul.equals(dbItem.judul, ignoreCase = true) }
+                            val norm = normalisasiJudul(dbItem.judul)
+                            norm.isNotEmpty() &&
+                                !isBakeOfTheDayOnlyTitle(dbItem.judul) &&
+                                !catalogTitles.contains(norm)
                         }
                         for (dbItem in resepUserPublikasi) {
+                            if (!memilikiSumberUriValid(ctx, dbItem)) continue
                             val likeInfo = dbItem.id?.let { sukaMap[it] }
-                            val baseItem = if (dbItem.gambar == null || dbItem.gambar == R.drawable.dubai) {
-                                dbItem.copy(gambar = dapatkanGambarResepSesuai(dbItem.judul, dbItem.gambar))
-                            } else {
-                                dbItem
-                            }
+                            val baseItem = dbItem.copy(gambar = null)
                             val itemFinal = if (likeInfo != null) {
                                 baseItem.copy(
                                     likeCount = likeInfo.first,
@@ -451,13 +556,20 @@ class BerandaFragment : Fragment() {
 
                         // 2. Resep katalog bawaan (dimulai dari San Francisco Sourdough)
                         for (item in semuaDataResep) {
-                            val dbMatch = resepDb.find { it.judul.equals(item.judul, ignoreCase = true) }
+                            val normItemTitle = normalisasiJudul(item.judul)
+                            val dbMatch = resepDb.find { normalisasiJudul(it.judul) == normItemTitle }
                             val itemFinal = if (dbMatch != null) {
                                 val likeInfo = dbMatch.id?.let { sukaMap[it] }
-                                val baseMatch = if (dbMatch.fotoUrl.isNullOrEmpty() && dbMatch.imageUri == null) {
-                                    dbMatch.copy(gambar = item.gambar)
+                                val hasValidUri = memilikiSumberUriValid(ctx, dbMatch)
+                                val baseMatch = if (hasValidUri) {
+                                    dbMatch.copy(judul = item.judul, gambar = item.gambar)
                                 } else {
-                                    dbMatch
+                                    dbMatch.copy(
+                                        judul = item.judul,
+                                        gambar = item.gambar,
+                                        fotoUrl = null,
+                                        imageUri = null
+                                    )
                                 }
                                 if (likeInfo != null) {
                                     baseMatch.copy(
@@ -472,16 +584,24 @@ class BerandaFragment : Fragment() {
                             hasilGabung.add(itemFinal)
                         }
 
+                        val hasilBersih = bersihkanDaftarResepBeranda(ctx, hasilGabung)
+
                         RecipeRepository.berandaResepCache.clear()
-                        RecipeRepository.berandaResepCache.addAll(hasilGabung)
+                        RecipeRepository.berandaResepCache.addAll(hasilBersih)
 
                         daftarSemuaResep.clear()
-                        daftarSemuaResep.addAll(hasilGabung)
+                        daftarSemuaResep.addAll(hasilBersih)
+                        // Bake of the Day membaca salinan read-only agar tidak memengaruhi/menyisipkan item ke grid
+                        perbaruiBakeOfTheDay(hasilBersih)
                         if (::adapterResep.isInitialized) {
                             applyActiveFilterAndRender()
                         }
                     } else if (::adapterResep.isInitialized) {
-                        adapterResep.notifyDataSetChanged()
+                        val cleanedExisting = bersihkanDaftarResepBeranda(ctx, daftarSemuaResep.toList())
+                        daftarSemuaResep.clear()
+                        daftarSemuaResep.addAll(cleanedExisting)
+                        perbaruiBakeOfTheDay(cleanedExisting)
+                        applyActiveFilterAndRender()
                     }
                 }
             } catch (e: CancellationException) {
@@ -495,6 +615,89 @@ class BerandaFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         muatResepDanDisukaiParalel()
+    }
+
+    private fun pilihBakeOfTheDay(source: List<ResepModel>): ResepModel {
+        val ctx = context
+        val catalogTitles = semuaDataResep.mapTo(HashSet()) { normalisasiJudul(it.judul) }
+        val resepTerbaruUser = source.filter { item ->
+            val norm = normalisasiJudul(item.judul)
+            norm.isNotEmpty() &&
+                !isBakeOfTheDayOnlyTitle(item.judul) &&
+                !catalogTitles.contains(norm) &&
+                (memilikiSumberUriValid(ctx, item) || (item.gambar != null && item.gambar != 0 && item.gambar != R.drawable.dubai))
+        }
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val newestUserItem = resepTerbaruUser.firstOrNull()
+        // Jika ada resep baru yang diunggah hari ini (atau baru saja dipublikasikan di sesi ini), tampilkan langsung
+        if (newestUserItem != null &&
+            (newestUserItem.createdAt == null || newestUserItem.createdAt.startsWith(todayStr))
+        ) {
+            return newestUserItem
+        }
+
+        val pool = when {
+            resepTerbaruUser.size >= 2 -> resepTerbaruUser
+            resepTerbaruUser.size == 1 -> resepTerbaruUser + semuaDataResep.take(5)
+            source.isNotEmpty() -> source
+            else -> semuaDataResep
+        }
+        val dayIndex = ((System.currentTimeMillis() / 86_400_000L) % pool.size).toInt()
+            .coerceIn(0, pool.lastIndex)
+        return pool[dayIndex]
+    }
+
+    private fun perbaruiBakeOfTheDay(source: List<ResepModel>) {
+        if (!::cardBakeOfTheDay.isInitialized) return
+        val featured = pilihBakeOfTheDay(source)
+        val fallbackRes = dapatkanGambarResepSesuai(featured.judul, featured.gambar)
+
+        ImageLoaderHelper.loadImage(
+            imageView = ivBakeOfTheDay,
+            source = featured.fotoUrl,
+            fallbackResId = fallbackRes,
+            localUri = featured.imageUri
+        )
+
+        val waktuLabel = when {
+            featured.waktuPanggang != null && featured.waktuPanggang > 0 -> {
+                val porsiStr = if (!featured.porsi.isNullOrBlank()) "  •  ${featured.porsi}" else ""
+                "⏱️ ${featured.waktuPanggang} Menit$porsiStr"
+            }
+            !featured.porsi.isNullOrBlank() -> "🍽️ ${featured.porsi}"
+            featured.deskripsi.isNotBlank() -> featured.deskripsi
+            else -> "✨ Pilihan Hari Ini"
+        }
+
+        tvBakeOfTheDayWaktu?.text = waktuLabel
+        tvBakeOfTheDayJudul?.text = featured.judul
+        tvBakeOfTheDayDeskripsi?.text = featured.tentang.ifBlank {
+            featured.deskripsi.ifBlank { "Resep pilihan hari ini dari dapur Bakerys." }
+        }
+
+        cardBakeOfTheDay.setOnClickListener {
+            val ctx = context ?: return@setOnClickListener
+            val durasiExtra = when {
+                featured.waktuPanggang != null && featured.waktuPanggang > 0 -> {
+                    val porsiStr = if (!featured.porsi.isNullOrBlank()) " • ${featured.porsi}" else ""
+                    "⏱️ ${featured.waktuPanggang} Menit$porsiStr"
+                }
+                !featured.porsi.isNullOrBlank() -> featured.porsi
+                featured.id == null && featured.deskripsi.isNotBlank() -> "⏱️ ${featured.deskripsi}"
+                else -> ""
+            }
+            val intent = Intent(ctx, DetailResepActivity::class.java).apply {
+                putExtra("EXTRA_JUDUL", featured.judul)
+                putExtra("EXTRA_GAMBAR", fallbackRes)
+                putExtra("EXTRA_FOTO_URL", featured.fotoUrl ?: featured.imageUri?.toString())
+                if (featured.id != null) {
+                    putExtra("EXTRA_RESEP_ID", featured.id)
+                }
+                putExtra("EXTRA_WAKTU", durasiExtra)
+                putExtra("EXTRA_TENTANG", featured.tentang)
+            }
+            startActivity(intent)
+        }
     }
 
     override fun onDestroyView() {

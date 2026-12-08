@@ -34,23 +34,11 @@ class DraftResepAdapter(
 
         holder.tvJudulDraft.text = draft.judul ?: "Tanpa Judul"
 
-        val gambarStr = draft.gambar
-        var imgLoaded = false
-        if (!gambarStr.isNullOrEmpty()) {
-            try {
-                val uri = Uri.parse(gambarStr)
-                holder.imgDraft.setImageURI(uri)
-                if (holder.imgDraft.drawable != null) {
-                    imgLoaded = true
-                }
-            } catch (e: Exception) {
-                imgLoaded = false
-            }
-        }
-
-        if (!imgLoaded) {
-            holder.imgDraft.setImageResource(R.drawable.bakery_mark)
-        }
+        ImageLoaderHelper.loadImage(
+            imageView = holder.imgDraft,
+            source = draft.gambar,
+            fallbackResId = R.drawable.bakery_mark
+        )
 
         holder.btnHapusDraft?.setOnClickListener {
             val currentPos = holder.adapterPosition

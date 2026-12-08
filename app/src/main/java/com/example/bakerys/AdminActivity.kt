@@ -553,16 +553,14 @@ class AdminActivity : AppCompatActivity() {
                 holder.tvRoleUser.setTextColor(Color.parseColor("#3E2723"))
             }
 
-            val foto = user.fotoProfil
-            if (!foto.isNullOrEmpty()) {
-                try {
-                    holder.ivFotoUser.setImageURI(Uri.parse(foto))
-                } catch (e: Exception) {
-                    holder.ivFotoUser.setImageResource(R.drawable.bakery_mark)
-                }
-            } else {
-                holder.ivFotoUser.setImageResource(R.drawable.bakery_mark)
-            }
+            ImageLoaderHelper.loadUserAvatar(
+                imageView = holder.ivFotoUser,
+                fotoProfil = user.fotoProfil,
+                userId = user.id,
+                username = user.username,
+                fallbackResId = R.drawable.bakery_mark,
+                isCurrentLoggedInUser = false
+            )
 
             holder.btnHubungiUser.setOnClickListener { onContactClick(user) }
             holder.btnBlokirUser.setOnClickListener { onBlockClick(user) }
