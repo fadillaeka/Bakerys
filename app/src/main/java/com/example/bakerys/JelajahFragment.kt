@@ -111,7 +111,7 @@ class JelajahFragment : Fragment() {
                 //Bersihkan postingan user lama dari memory list, hanya pertahankan 5 resep bawaan (ID 1..5)
                 RecipeRepository.recipeList.removeAll { it.id !in 1..5 }
 
-                //Masukkan postingan terbaru dari database Supabase di paling atas
+                //Masukkan postingan terbaru dari database Supabase di paling ata
                 RecipeRepository.recipeList.addAll(0, listUserPosts)
 
                 if (::jelajahAdapter.isInitialized) {
