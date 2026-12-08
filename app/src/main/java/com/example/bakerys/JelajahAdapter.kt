@@ -36,6 +36,14 @@ class JelajahAdapter(
     override fun onBindViewHolder(holder: JelajahViewHolder, position: Int) {
         val recipe = recipeList[position]
 
+        // Cegah status hati merah jika jumlah like 0 (atau jika likeCount > 0 pastikan isLiked ikut aktif)
+        if (recipe.likeCount <= 0) {
+            recipe.isLiked = false
+            recipe.likeCount = 0
+        } else if (recipe.isLiked && recipe.likeCount < 1) {
+            recipe.likeCount = 1
+        }
+
         holder.tvTitle.text = recipe.title
         holder.tvDesc.text = recipe.description
         holder.tvJumlahLike.text = "${recipe.likeCount}"
@@ -60,9 +68,11 @@ class JelajahAdapter(
             val nextLiked = !recipe.isLiked
             recipe.isLiked = nextLiked
             if (nextLiked) {
-                recipe.likeCount++
-            } else if (recipe.likeCount > 0) {
-                recipe.likeCount--
+                recipe.likeCount = maxOf(1, recipe.likeCount + 1)
+                LikeManager.addLike(recipe)
+            } else {
+                recipe.likeCount = (recipe.likeCount - 1).coerceAtLeast(0)
+                LikeManager.removeLike(recipe)
             }
 
             updateLikeUI(holder, nextLiked)
@@ -76,12 +86,14 @@ class JelajahAdapter(
                 optimisticCount = recipe.likeCount
             ) { serverCount ->
                 if (serverCount != null) {
-                    val safeCount = if (nextLiked && serverCount <= 0) 1 else serverCount
+                    val safeCount = if (nextLiked && serverCount <= 0) 1 else serverCount.coerceAtLeast(0)
                     recipe.likeCount = safeCount
+                    recipe.isLiked = safeCount > 0 && nextLiked
                     (holder.itemView.context as? Activity)?.runOnUiThread {
                         val pos = holder.adapterPosition
                         if (pos != RecyclerView.NO_POSITION && recipeList.getOrNull(pos) === recipe) {
                             holder.tvJumlahLike.text = "$safeCount"
+                            updateLikeUI(holder, recipe.isLiked)
                         }
                     }
                 }
@@ -123,3 +135,4 @@ class JelajahAdapter(
         }
     }
 }
+

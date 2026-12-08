@@ -1,4 +1,4 @@
-package com.example.bakerys
+import com.example.bakerys.Recipe
 
 object LikeManager {
     val likedList = mutableListOf<Recipe>()

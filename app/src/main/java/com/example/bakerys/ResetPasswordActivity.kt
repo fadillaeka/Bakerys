@@ -26,8 +26,11 @@ import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.security.MessageDigest
 
 @kotlinx.serialization.InternalSerializationApi
 class ResetPasswordActivity : AppCompatActivity() {
@@ -282,6 +285,12 @@ class ResetPasswordActivity : AppCompatActivity() {
         }
     }
 
+    private fun hashPasswordDb(plainPassword: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(plainPassword.toByteArray(Charsets.UTF_8))
+        return "auth_" + digest.joinToString("") { "%02x".format(it) }.take(48)
+    }
+
     private fun simpanPasswordBaruKeSupabase(
         inputEmailAtauUsername: String,
         otp: String,
@@ -310,10 +319,47 @@ class ResetPasswordActivity : AppCompatActivity() {
                     password = passwordBaru
                 }
 
-                // Keluar dari sesi recovery agar user login ulang dengan password baru secara bersih
+                // Ambil userId & email sebelum signOut agar baris di public.users ikut ter-update
+                val currentUser = try {
+                    SupabaseClient.instance.auth.currentUserOrNull()
+                } catch (_: Exception) {
+                    null
+                }
+                val userId = currentUser?.id
+                val userEmail = currentUser?.email
+
+                val hashedPassword = hashPasswordDb(passwordBaru)
+                try {
+                    if (!userId.isNullOrBlank()) {
+                        SupabaseClient.instance.from("users").update(
+                            buildJsonObject {
+                                put("password", hashedPassword)
+                            }
+                        ) {
+                            filter { eq("id", userId) }
+                        }
+                        Log.d("RESET_PASSWORD", "Berhasil update password di tabel public.users untuk id=$userId")
+                    } else if (!userEmail.isNullOrBlank()) {
+                        SupabaseClient.instance.from("users").update(
+                            buildJsonObject {
+                                put("password", hashedPassword)
+                            }
+                        ) {
+                            filter { eq("email", userEmail) }
+                        }
+                        Log.d("RESET_PASSWORD", "Berhasil update password di tabel public.users untuk email=$userEmail")
+                    }
+                } catch (eDb: CancellationException) {
+                    throw eDb
+                } catch (eDb: Exception) {
+                    Log.w("RESET_PASSWORD", "Gagal update kolom password di public.users: ${eDb.message}")
+                }
+
+                // Keluar dari sesi recovery & bersihkan cache sesi lokal agar login ulang pakai password baru
                 try {
                     SupabaseClient.instance.auth.signOut()
                 } catch (_: Exception) {}
+                BakeryStorageManager.bersihkanCacheSesiLokal(this@ResetPasswordActivity)
 
                 tampilkanPopupSukses()
             } catch (e: CancellationException) {

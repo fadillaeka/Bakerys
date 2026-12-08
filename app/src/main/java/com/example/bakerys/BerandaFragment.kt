@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -36,10 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import android.util.Log
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 class BerandaFragment : Fragment() {
@@ -96,7 +94,7 @@ class BerandaFragment : Fragment() {
             bottomSheet.show(parentFragmentManager, "NotifikasiBottomSheet")
         }
 
-        // 2. Inisialisasi Kartu Utama Bake of the Day (Dinamis sesuai resep terbaru / rotasi harian)
+        // 2. Inisialisasi Kartu Utama Bake of the Day (Dikunci ke Dubai Chewy Cookies)
         cardBakeOfTheDay = view.findViewById(R.id.cardBakeOfTheDay)
         ivBakeOfTheDay = view.findViewById(R.id.ivBakeOfTheDay)
         tvBakeOfTheDayWaktu = view.findViewById(R.id.tvBakeOfTheDayWaktu)
@@ -309,25 +307,25 @@ class BerandaFragment : Fragment() {
         return when (category) {
             "Sourdough" -> source.filter {
                 it.judul.contains("Sourdough", ignoreCase = true) ||
-                    it.judul.contains("Bread", ignoreCase = true) ||
-                    it.judul.contains("loaf", ignoreCase = true)
+                        it.judul.contains("Bread", ignoreCase = true) ||
+                        it.judul.contains("loaf", ignoreCase = true)
             }
             "Kue" -> source.filter {
                 it.judul.contains("Cake", ignoreCase = true) ||
-                    it.judul.contains("Brownies", ignoreCase = true) ||
-                    it.judul.contains("Cheesecake", ignoreCase = true) ||
-                    it.judul.contains("Ciskek", ignoreCase = true) ||
-                    it.judul.contains("Kue", ignoreCase = true)
+                        it.judul.contains("Brownies", ignoreCase = true) ||
+                        it.judul.contains("Cheesecake", ignoreCase = true) ||
+                        it.judul.contains("Ciskek", ignoreCase = true) ||
+                        it.judul.contains("Kue", ignoreCase = true)
             }
             "KueKering" -> source.filter {
                 it.judul.contains("Cookie", ignoreCase = true) ||
-                    it.judul.contains("Cookies", ignoreCase = true) ||
-                    it.judul.contains("Nastar", ignoreCase = true) ||
-                    it.judul.contains("Kering", ignoreCase = true) ||
-                    it.judul.contains("Butter", ignoreCase = true) ||
-                    it.judul.contains("Kastengel", ignoreCase = true) ||
-                    it.judul.contains("Lidah", ignoreCase = true) ||
-                    it.judul.contains("Kuping", ignoreCase = true)
+                        it.judul.contains("Cookies", ignoreCase = true) ||
+                        it.judul.contains("Nastar", ignoreCase = true) ||
+                        it.judul.contains("Kering", ignoreCase = true) ||
+                        it.judul.contains("Butter", ignoreCase = true) ||
+                        it.judul.contains("Kastengel", ignoreCase = true) ||
+                        it.judul.contains("Lidah", ignoreCase = true) ||
+                        it.judul.contains("Kuping", ignoreCase = true)
             }
             else -> source
         }
@@ -413,7 +411,7 @@ class BerandaFragment : Fragment() {
 
         return when {
             uriStr.startsWith("http://", ignoreCase = true) ||
-                uriStr.startsWith("https://", ignoreCase = true) -> true
+                    uriStr.startsWith("https://", ignoreCase = true) -> true
             uriStr.startsWith("data:image", ignoreCase = true) -> {
                 val commaIdx = uriStr.indexOf(',')
                 commaIdx != -1 && (uriStr.length - commaIdx) > 16
@@ -475,7 +473,6 @@ class BerandaFragment : Fragment() {
             } else {
                 val hasValidCustomDrawable = raw.gambar != null && raw.gambar != 0 && raw.gambar != R.drawable.dubai
                 if (!hasValidUri && !hasValidCustomDrawable) {
-                    // Singkirkan kartu tanpa foto valid atau yang hanya memakai fallback salah/tertukar
                     continue
                 }
                 if (hasValidUri) {
@@ -537,8 +534,8 @@ class BerandaFragment : Fragment() {
                         val resepUserPublikasi = resepDb.filter { dbItem ->
                             val norm = normalisasiJudul(dbItem.judul)
                             norm.isNotEmpty() &&
-                                !isBakeOfTheDayOnlyTitle(dbItem.judul) &&
-                                !catalogTitles.contains(norm)
+                                    !isBakeOfTheDayOnlyTitle(dbItem.judul) &&
+                                    !catalogTitles.contains(norm)
                         }
                         for (dbItem in resepUserPublikasi) {
                             if (!memilikiSumberUriValid(ctx, dbItem)) continue
@@ -591,7 +588,7 @@ class BerandaFragment : Fragment() {
 
                         daftarSemuaResep.clear()
                         daftarSemuaResep.addAll(hasilBersih)
-                        // Bake of the Day membaca salinan read-only agar tidak memengaruhi/menyisipkan item ke grid
+                        // Bake of the Day dikunci tetap ke Dubai Chewy Cookies tanpa dipengaruhi upload baru
                         perbaruiBakeOfTheDay(hasilBersih)
                         if (::adapterResep.isInitialized) {
                             applyActiveFilterAndRender()
@@ -618,46 +615,35 @@ class BerandaFragment : Fragment() {
     }
 
     private fun pilihBakeOfTheDay(source: List<ResepModel>): ResepModel {
-        val ctx = context
-        val catalogTitles = semuaDataResep.mapTo(HashSet()) { normalisasiJudul(it.judul) }
-        val resepTerbaruUser = source.filter { item ->
-            val norm = normalisasiJudul(item.judul)
-            norm.isNotEmpty() &&
-                !isBakeOfTheDayOnlyTitle(item.judul) &&
-                !catalogTitles.contains(norm) &&
-                (memilikiSumberUriValid(ctx, item) || (item.gambar != null && item.gambar != 0 && item.gambar != R.drawable.dubai))
-        }
-        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val newestUserItem = resepTerbaruUser.firstOrNull()
-        // Jika ada resep baru yang diunggah hari ini (atau baru saja dipublikasikan di sesi ini), tampilkan langsung
-        if (newestUserItem != null &&
-            (newestUserItem.createdAt == null || newestUserItem.createdAt.startsWith(todayStr))
-        ) {
-            return newestUserItem
-        }
-
-        val pool = when {
-            resepTerbaruUser.size >= 2 -> resepTerbaruUser
-            resepTerbaruUser.size == 1 -> resepTerbaruUser + semuaDataResep.take(5)
-            source.isNotEmpty() -> source
-            else -> semuaDataResep
-        }
-        val dayIndex = ((System.currentTimeMillis() / 86_400_000L) % pool.size).toInt()
-            .coerceIn(0, pool.lastIndex)
-        return pool[dayIndex]
+        // Selalu dikunci ke "Dubai Chewy Cookies" dan tidak pernah terganti saat upload resep/postingan baru
+        return source.firstOrNull { isBakeOfTheDayOnlyTitle(it.judul) }
+            ?: ResepModel(
+                judul = "Dubai Chewy Cookies",
+                deskripsi = "Pilihan Spesial • Resep Favorit",
+                gambar = R.drawable.dubai,
+                tentang = "Kue kering renyah dengan isian lembut dan cita rasa khas yang menjadi pilihan spesial di Bakerys."
+            )
     }
 
     private fun perbaruiBakeOfTheDay(source: List<ResepModel>) {
         if (!::cardBakeOfTheDay.isInitialized) return
         val featured = pilihBakeOfTheDay(source)
-        val fallbackRes = dapatkanGambarResepSesuai(featured.judul, featured.gambar)
+        val fallbackRes = if (isBakeOfTheDayOnlyTitle(featured.judul)) {
+            R.drawable.dubai
+        } else {
+            dapatkanGambarResepSesuai(featured.judul, featured.gambar)
+        }
 
-        ImageLoaderHelper.loadImage(
-            imageView = ivBakeOfTheDay,
-            source = featured.fotoUrl,
-            fallbackResId = fallbackRes,
-            localUri = featured.imageUri
-        )
+        if (isBakeOfTheDayOnlyTitle(featured.judul)) {
+            ivBakeOfTheDay?.setImageResource(R.drawable.dubai)
+        } else {
+            ImageLoaderHelper.loadImage(
+                imageView = ivBakeOfTheDay,
+                source = featured.fotoUrl,
+                fallbackResId = fallbackRes,
+                localUri = featured.imageUri
+            )
+        }
 
         val waktuLabel = when {
             featured.waktuPanggang != null && featured.waktuPanggang > 0 -> {
@@ -689,7 +675,10 @@ class BerandaFragment : Fragment() {
             val intent = Intent(ctx, DetailResepActivity::class.java).apply {
                 putExtra("EXTRA_JUDUL", featured.judul)
                 putExtra("EXTRA_GAMBAR", fallbackRes)
-                putExtra("EXTRA_FOTO_URL", featured.fotoUrl ?: featured.imageUri?.toString())
+                putExtra(
+                    "EXTRA_FOTO_URL",
+                    if (isBakeOfTheDayOnlyTitle(featured.judul)) null else (featured.fotoUrl ?: featured.imageUri?.toString())
+                )
                 if (featured.id != null) {
                     putExtra("EXTRA_RESEP_ID", featured.id)
                 }
