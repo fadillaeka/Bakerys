@@ -54,6 +54,7 @@ class UnggahFragment : Fragment() {
     private var resepCompressJob: Job? = null
 
     private lateinit var ivPreviewFotoResep: ImageView
+    private lateinit var tvPlaceholderFotoResep: TextView
     private lateinit var btnUploadFotoResep: MaterialCardView
     private lateinit var etJudulResep: EditText
     private lateinit var spinnerKategoriResep: Spinner
@@ -85,9 +86,14 @@ class UnggahFragment : Fragment() {
             imageUri = uri
             postPersistentImageUrl = null
             draftImageRes = null
-            ivPreviewFoto.setImageURI(uri)
             ivPreviewFoto.scaleType = ImageView.ScaleType.CENTER_CROP
             ivPreviewFoto.imageTintList = null
+            ImageLoaderHelper.loadImage(
+                imageView = ivPreviewFoto,
+                source = uri.toString(),
+                fallbackResId = android.R.drawable.ic_menu_camera,
+                localUri = uri
+            )
             postCompressJob?.cancel()
             postCompressJob = viewLifecycleOwner.lifecycleScope.launch {
                 val (localUri, persistentStr) = BakeryStorageManager.siapkanGambarPersisten(
@@ -99,7 +105,14 @@ class UnggahFragment : Fragment() {
                 )
                 if (localUri != null) {
                     imageUri = localUri
-                    if (isAdded) ivPreviewFoto.setImageURI(localUri)
+                    if (isAdded) {
+                        ImageLoaderHelper.loadImage(
+                            imageView = ivPreviewFoto,
+                            source = localUri.toString(),
+                            fallbackResId = android.R.drawable.ic_menu_camera,
+                            localUri = localUri
+                        )
+                    }
                 }
                 if (!persistentStr.isNullOrBlank()) {
                     postPersistentImageUrl = persistentStr
@@ -117,9 +130,15 @@ class UnggahFragment : Fragment() {
             val ctx = context ?: return@registerForActivityResult
             resepImageUri = uri
             resepPersistentImageUrl = null
-            ivPreviewFotoResep.setImageURI(uri)
             ivPreviewFotoResep.scaleType = ImageView.ScaleType.CENTER_CROP
             ivPreviewFotoResep.imageTintList = null
+            tvPlaceholderFotoResep.visibility = View.GONE
+            ImageLoaderHelper.loadImage(
+                imageView = ivPreviewFotoResep,
+                source = uri.toString(),
+                fallbackResId = android.R.drawable.ic_menu_camera,
+                localUri = uri
+            )
             resepCompressJob?.cancel()
             resepCompressJob = viewLifecycleOwner.lifecycleScope.launch {
                 val (localUri, persistentStr) = BakeryStorageManager.siapkanGambarPersisten(
@@ -131,7 +150,14 @@ class UnggahFragment : Fragment() {
                 )
                 if (localUri != null) {
                     resepImageUri = localUri
-                    if (isAdded) ivPreviewFotoResep.setImageURI(localUri)
+                    if (isAdded) {
+                        ImageLoaderHelper.loadImage(
+                            imageView = ivPreviewFotoResep,
+                            source = localUri.toString(),
+                            fallbackResId = android.R.drawable.ic_menu_camera,
+                            localUri = localUri
+                        )
+                    }
                 }
                 if (!persistentStr.isNullOrBlank()) {
                     resepPersistentImageUrl = persistentStr
@@ -197,6 +223,7 @@ class UnggahFragment : Fragment() {
         // Komponen Form Resep
         btnUploadFotoResep = view.findViewById(R.id.btnUploadFotoResep)
         ivPreviewFotoResep = view.findViewById(R.id.ivPreviewFotoResep)
+        tvPlaceholderFotoResep = view.findViewById(R.id.tvPlaceholderFotoResep)
         etJudulResep = view.findViewById(R.id.etJudulResep)
         spinnerKategoriResep = view.findViewById(R.id.spinnerKategoriResep)
         etWaktuPanggang = view.findViewById(R.id.etWaktuPanggang)
@@ -674,6 +701,7 @@ class UnggahFragment : Fragment() {
         ivPreviewFotoResep.setImageResource(android.R.drawable.ic_menu_camera)
         ivPreviewFotoResep.scaleType = ImageView.ScaleType.CENTER
         ivPreviewFotoResep.imageTintList = ColorStateList.valueOf(Color.parseColor("#802C3E"))
+        tvPlaceholderFotoResep.visibility = View.VISIBLE
         spinnerKategoriResep.setSelection(0)
     }
 
@@ -864,10 +892,14 @@ class UnggahFragment : Fragment() {
                         )
                         ivPreviewFotoResep.scaleType = ImageView.ScaleType.CENTER_CROP
                         ivPreviewFotoResep.imageTintList = null
+                        tvPlaceholderFotoResep.visibility = View.GONE
                     } catch (e: Exception) {
                         resepImageUri = null
                         resepPersistentImageUrl = null
+                        tvPlaceholderFotoResep.visibility = View.VISIBLE
                     }
+                } else {
+                    tvPlaceholderFotoResep.visibility = View.VISIBLE
                 }
 
                 // Set spinner kategori setelah daftar kategori dimuat (atau langsung jika sudah dimuat)

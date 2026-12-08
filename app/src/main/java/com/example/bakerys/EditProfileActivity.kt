@@ -136,16 +136,25 @@ class EditProfileActivity : AppCompatActivity() {
                     }
                 }
 
+                var emailDariDb: String? = null
                 if (result.isNotEmpty()) {
                     val userObj = result.first()
                     val namaLengkap = userObj["nama_lengkap"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
                     val username = userObj["username"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
                     val bio = userObj["bio"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" } ?: ""
                     val foto = userObj["foto_profil"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+                    emailDariDb = userObj["email"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
 
                     binding.etNamaLengkap.setText(namaLengkap)
                     binding.etUsername.setText(username)
                     binding.etBio.setText(bio)
+
+                    if (!emailDariDb.isNullOrEmpty()) {
+                        getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("profile_email", emailDariDb)
+                            .apply()
+                    }
 
                     if (!foto.isNullOrEmpty() && !hasNewPhotoSelected) {
                         persistentFotoStr = foto
@@ -167,8 +176,12 @@ class EditProfileActivity : AppCompatActivity() {
                     binding.etUsername.setText(metaUsername ?: currentUser?.email?.substringBefore("@") ?: "")
                 }
 
-                val emailDisplay = currentUser?.email
-                    ?: getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE).getString("profile_email", "")
+                // Prioritaskan email terbaru dari tabel public.users (jangan ditimpa email lama dari Auth)
+                val emailDisplay = emailDariDb
+                    ?: getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                        .getString("profile_email", null)
+                        ?.takeIf { it.isNotBlank() }
+                    ?: currentUser?.email
                     ?: ""
                 binding.etEmail.setText(emailDisplay)
             } catch (e: CancellationException) {
@@ -186,6 +199,7 @@ class EditProfileActivity : AppCompatActivity() {
 
         val fullNameBaru = binding.etNamaLengkap.text.toString().trim()
         var usernameBaru = binding.etUsername.text.toString().trim()
+        val emailBaru = binding.etEmail.text.toString().trim()
         val bioBaru = binding.etBio.text.toString().trim()
 
         if (usernameBaru.isEmpty()) {
@@ -205,17 +219,18 @@ class EditProfileActivity : AppCompatActivity() {
                     .getString("current_user_id", null)
                 val userId = currentUser?.id ?: savedId
                     ?: throw IllegalStateException("Sesi login tidak ditemukan. Silakan login ulang.")
-                val emailUser = currentUser?.email
-                    ?: getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
-                        .getString("profile_email", "")
-                        .orEmpty()
+                val emailLama = getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                    .getString("profile_email", null)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: currentUser?.email.orEmpty()
+                val emailUntukDb = emailBaru.ifEmpty { emailLama }
 
                 val syncRes = BakeryStorageManager.sinkronkanUserKeTabelUsers(
                     context = this@EditProfileActivity,
                     preferredUsername = usernameBaru,
                     preferredNamaLengkap = fullNameBaru.ifEmpty { usernameBaru },
                     explicitUserId = userId,
-                    explicitEmail = emailUser
+                    explicitEmail = emailUntukDb
                 )
                 if (syncRes.isFailure) {
                     throw syncRes.exceptionOrNull()
@@ -232,6 +247,9 @@ class EditProfileActivity : AppCompatActivity() {
                     put("nama_lengkap", fullNameBaru.ifEmpty { usernameBaru })
                     put("username", usernameBaru)
                     put("bio", bioBaru)
+                    if (emailBaru.isNotEmpty()) {
+                        put("email", emailBaru)
+                    }
                     if (includePhoto && !fotoStr.isNullOrBlank()) {
                         put("foto_profil", fotoStr)
                     }
@@ -258,10 +276,19 @@ class EditProfileActivity : AppCompatActivity() {
                     }
                 }
 
+                if (updatedRows.isEmpty() && emailLama.isNotEmpty()) {
+                    updatedRows = SupabaseClient.instance.from("users").update(
+                        buildUpdatePayload(fotoFinalUntukDb, includePhoto = hasNewPhotoSelected)
+                    ) {
+                        filter { eq("email", emailLama) }
+                        select()
+                    }.decodeList<JsonObject>()
+                }
+
                 if (updatedRows.isEmpty()) {
                     val upsertPayload = buildJsonObject {
                         put("id", userId)
-                        put("email", emailUser.ifEmpty { "${userId.take(8)}@bakerys.local" })
+                        put("email", emailUntukDb.ifEmpty { "${userId.take(8)}@bakerys.local" })
                         put("nama_lengkap", fullNameBaru.ifEmpty { usernameBaru })
                         put("username", usernameBaru)
                         put("bio", bioBaru)
@@ -282,12 +309,28 @@ class EditProfileActivity : AppCompatActivity() {
                     throw IllegalStateException("Perubahan profil tidak tersimpan di database (0 baris ter-update).")
                 }
 
+                // Update email di Supabase Auth pada blok try-catch terpisah agar status pending verifikasi Auth tidak membatalkan perubahan DB
+                if (emailBaru.isNotEmpty() && !emailBaru.equals(currentUser?.email, ignoreCase = true)) {
+                    try {
+                        SupabaseClient.instance.auth.updateUser {
+                            email = emailBaru
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (eAuth: Exception) {
+                        android.util.Log.w("EDIT_PROFILE_AUTH", "Update email Auth tertunda/gagal (DB sudah tersimpan): ${eAuth.message}")
+                    }
+                }
+
                 val sharedPref = getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
                 val editor = sharedPref.edit()
                     .putString("current_user_id", userId)
                     .putString("profile_name", usernameBaru)
                     .putString("profile_full_name", fullNameBaru.ifEmpty { usernameBaru })
                     .putString("profile_bio", bioBaru)
+                if (emailBaru.isNotEmpty()) {
+                    editor.putString("profile_email", emailBaru)
+                }
                 val fotoSimpanLokal = fotoFinalUntukDb ?: imageUri?.toString()
                 if (!fotoSimpanLokal.isNullOrBlank()) {
                     editor.putString("profile_image_uri", fotoSimpanLokal)

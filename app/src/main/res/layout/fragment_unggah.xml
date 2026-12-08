@@ -146,6 +146,7 @@
                         android:contentDescription="Upload Foto Resep" />
 
                     <TextView
+                        android:id="@+id/tvPlaceholderFotoResep"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_gravity="bottom|center_horizontal"

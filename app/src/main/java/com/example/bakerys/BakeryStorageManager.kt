@@ -893,48 +893,123 @@ object BakeryStorageManager {
         }
     }
 
-    suspend fun muatKomentarDariSupabase(resepId: Long): List<CommentItem> {
+    private fun simpanKomentarLokal(
+        context: Context?,
+        resepId: Long,
+        username: String,
+        avatarUrl: String?,
+        isiKomentar: String
+    ) {
+        val ctx = context ?: return
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val key = "komentar_post_$resepId"
+            val arr = try {
+                JSONArray(prefs.getString(key, "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val obj = JSONObject().apply {
+                put("username", username)
+                put("avatar_url", avatarUrl ?: "")
+                put("text", isiKomentar)
+            }
+            arr.put(obj)
+            prefs.edit().putString(key, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e("SUPABASE_KOMENTAR", "Gagal simpan komentar lokal: ${e.message}")
+        }
+    }
+
+    private fun muatKomentarLokal(context: Context?, resepId: Long): List<CommentItem> {
+        val ctx = context ?: return emptyList()
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val arr = JSONArray(prefs.getString("komentar_post_$resepId", "[]") ?: "[]")
+            val list = mutableListOf<CommentItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val uname = obj.optString("username", "Baker").ifEmpty { "Baker" }
+                val text = obj.optString("text", "")
+                val avatar = obj.optString("avatar_url", "").takeIf { it.isNotEmpty() }
+                if (text.isNotEmpty()) {
+                    list.add(CommentItem(username = uname, text = text, avatarUrl = avatar))
+                }
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun muatKomentarDariSupabase(resepId: Long, context: Context? = null): List<CommentItem> {
         return withContext(Dispatchers.IO) {
             val hasil = mutableListOf<CommentItem>()
+            val targetId = if (resepId > 0L) resepId else dapatkanResepIdValid(null)
             try {
-                val validResepId = dapatkanResepIdValid(resepId)
                 val listKomen = SupabaseClient.instance.from("komentar").select {
-                    filter { eq("resep_id", validResepId) }
+                    filter { eq("resep_id", targetId) }
                 }.decodeList<JsonObject>()
+
+                val userProfileCache = HashMap<String, Pair<String, String?>>()
 
                 for ((idx, k) in listKomen.withIndex()) {
                     val isi = k.strOrNull("isi_komentar") ?: continue
                     val userId = k.strOrNull("user_id")
                     var namaUser = "Baker #${idx + 1}"
+                    var fotoProfil: String? = null
 
                     if (!userId.isNullOrEmpty()) {
-                        try {
-                            val userRow = SupabaseClient.instance.from("users").select {
-                                filter { eq("id", userId) }
-                            }.decodeList<JsonObject>().firstOrNull()
+                        val cached = userProfileCache[userId]
+                        if (cached != null) {
+                            namaUser = cached.first
+                            fotoProfil = cached.second
+                        } else {
+                            try {
+                                val userRow = SupabaseClient.instance.from("users")
+                                    .select(Columns.list("username", "nama_lengkap", "foto_profil")) {
+                                        filter { eq("id", userId) }
+                                        limit(1)
+                                    }.decodeList<JsonObject>().firstOrNull()
 
-                            val uName = userRow?.strOrNull("username")
-                            val nLengkap = userRow?.strOrNull("nama_lengkap")
-                            if (!uName.isNullOrEmpty()) {
-                                namaUser = uName
-                            } else if (!nLengkap.isNullOrEmpty()) {
-                                namaUser = nLengkap
+                                val uName = userRow?.strOrNull("username")
+                                val nLengkap = userRow?.strOrNull("nama_lengkap")
+                                fotoProfil = userRow?.strOrNull("foto_profil")
+                                if (!uName.isNullOrEmpty()) {
+                                    namaUser = uName
+                                } else if (!nLengkap.isNullOrEmpty()) {
+                                    namaUser = nLengkap
+                                }
+                                userProfileCache[userId] = Pair(namaUser, fotoProfil)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (eUser: Exception) {
+                                // Fallback nama default
                             }
-                        } catch (eUser: Exception) {
-                            // Fallback nama default
                         }
                     }
 
                     hasil.add(
                         CommentItem(
                             username = namaUser,
-                            text = isi
+                            text = isi,
+                            avatarUrl = fotoProfil
                         )
                     )
                 }
-                Log.d("SUPABASE_KOMENTAR", "Berhasil muat ${hasil.size} komentar untuk resep #$validResepId")
+                Log.d("SUPABASE_KOMENTAR", "Berhasil muat ${hasil.size} komentar untuk id #$targetId")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e("SUPABASE_KOMENTAR", "Gagal muat komentar #$resepId: ${e.message}")
+                Log.e("SUPABASE_KOMENTAR", "Gagal muat komentar #$targetId: ${e.message}")
+            }
+
+            // Gabungkan komentar lokal khusus targetId jika ada (mis. fallback FK post Jelajah)
+            val lokalList = muatKomentarLokal(context, targetId)
+            for (lokal in lokalList) {
+                if (hasil.none { it.username == lokal.username && it.text == lokal.text }) {
+                    hasil.add(lokal)
+                }
             }
             hasil
         }
@@ -946,9 +1021,9 @@ object BakeryStorageManager {
         context: Context? = null
     ): Result<Boolean> {
         return withContext(Dispatchers.IO) {
+            val targetResepId = if (resepId != null && resepId > 0L) resepId else dapatkanResepIdValid(null)
             try {
                 val currentUserId = dapatkanUserId(context)
-                val targetResepId = dapatkanResepIdValid(resepId)
 
                 val dataJson = buildJsonObject {
                     put("user_id", currentUserId)
@@ -956,11 +1031,18 @@ object BakeryStorageManager {
                     put("isi_komentar", isiKomentar)
                 }
                 SupabaseClient.instance.from("komentar").insert(dataJson)
-                Log.d("SUPABASE_KOMENTAR", "Berhasil simpan komentar pada resep #$targetResepId: $isiKomentar")
+                Log.d("SUPABASE_KOMENTAR", "Berhasil simpan komentar pada id #$targetResepId: $isiKomentar")
                 Result.success(true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e("SUPABASE_KOMENTAR", "Gagal simpan komentar: ${e.message}", e)
-                Result.failure(e)
+                Log.e("SUPABASE_KOMENTAR", "Gagal simpan komentar #$targetResepId ke Supabase: ${e.message}", e)
+                // Simpan ke cache lokal khusus targetResepId agar komentar tetap spesifik per postingan
+                val prefs = context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+                val uname = prefs?.getString("profile_name", null)?.takeIf { it.isNotBlank() } ?: "Baker"
+                val avatar = prefs?.getString("profile_image_uri", null)
+                simpanKomentarLokal(context, targetResepId, uname, avatar, isiKomentar)
+                Result.success(true)
             }
         }
     }

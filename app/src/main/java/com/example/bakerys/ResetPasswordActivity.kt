@@ -1,24 +1,16 @@
 package com.example.bakerys
 
 import android.app.AlertDialog
-import android.app.Dialog
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.util.Log
 import android.util.Patterns
-import android.view.KeyEvent
-import android.view.Window
-import android.widget.Button
-import android.widget.EditText
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.bakerys.databinding.ActivityResetPasswordBinding
-import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.handleDeeplinks
 import io.github.jan.supabase.postgrest.from
@@ -36,28 +28,20 @@ import java.security.MessageDigest
 class ResetPasswordActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityResetPasswordBinding
-    private lateinit var otpBoxes: List<EditText>
-    private var otpSent = false
-    private var hasRecoverySession = false
+    private var isRecoveryMode = false
+    private var passwordBaruContainer: View? = null
+    private var konfirmasiPasswordContainer: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityResetPasswordBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        otpBoxes = listOf(
-            binding.etOtp1,
-            binding.etOtp2,
-            binding.etOtp3,
-            binding.etOtp4,
-            binding.etOtp5,
-            binding.etOtp6
-        )
-
-        setupOtpInputs()
+        inisialisasiTampilanMode()
         tanganiDeepLink(intent)
-        isiEmailDariIntent(intent)
-        perbaruiTeksTombol()
+        if (!isRecoveryMode) {
+            isiEmailDariIntent(intent)
+        }
 
         binding.btnSimpanPassword.setOnClickListener {
             if (!binding.btnSimpanPassword.isEnabled) return@setOnClickListener
@@ -71,27 +55,73 @@ class ResetPasswordActivity : AppCompatActivity() {
         tanganiDeepLink(intent)
     }
 
+    private fun inisialisasiTampilanMode() {
+        val otpContainer = binding.etOtp1.parent as? View
+        val cardContent = otpContainer?.parent as? ViewGroup
+        val otpIndex = cardContent?.indexOfChild(otpContainer) ?: -1
+
+        // Sembunyikan permanen label & 6 kotak Kode OTP (murni pakai link email)
+        otpContainer?.visibility = View.GONE
+        if (otpIndex > 0) {
+            cardContent?.getChildAt(otpIndex - 1)?.visibility = View.GONE
+        }
+
+        passwordBaruContainer = binding.etPasswordBaru.parent as? View
+        konfirmasiPasswordContainer = binding.etKonfirmasiPassword.parent as? View
+
+        terapkanModeTampilan(recovery = false)
+    }
+
+    private fun terapkanModeTampilan(recovery: Boolean) {
+        isRecoveryMode = recovery
+        val visibilityPassword = if (recovery) View.VISIBLE else View.GONE
+        passwordBaruContainer?.visibility = visibilityPassword
+        konfirmasiPasswordContainer?.visibility = visibilityPassword
+        binding.btnSimpanPassword.text = if (recovery) {
+            "Simpan Password Baru"
+        } else {
+            "Kirim Link Reset Password"
+        }
+    }
+
     private fun tanganiDeepLink(intent: Intent?) {
-        if (intent?.data == null) return
+        val data = intent?.data ?: return
+        if (data.scheme != "bakerys" || data.host != "reset-password") return
+
+        terapkanModeTampilan(recovery = true)
+
+        val authEmail = try {
+            SupabaseClient.instance.auth.currentUserOrNull()?.email
+        } catch (_: Exception) {
+            null
+        }
+        if (!authEmail.isNullOrBlank() && binding.etResetEmail.text.isNullOrBlank()) {
+            binding.etResetEmail.setText(authEmail)
+        }
+
         try {
             SupabaseClient.instance.handleDeeplinks(intent) { session ->
                 runOnUiThread {
-                    hasRecoverySession = true
-                    otpSent = true
+                    terapkanModeTampilan(recovery = true)
                     val sessionEmail = session.user?.email
+                        ?: try {
+                            SupabaseClient.instance.auth.currentUserOrNull()?.email
+                        } catch (_: Exception) {
+                            null
+                        }
                     if (!sessionEmail.isNullOrBlank() && binding.etResetEmail.text.isNullOrBlank()) {
                         binding.etResetEmail.setText(sessionEmail)
                     }
-                    perbaruiTeksTombol()
                     Toast.makeText(
                         this,
-                        "Verifikasi link pemulihan berhasil! Silakan masukkan password baru Anda.",
+                        "Tautan reset terverifikasi! Silakan masukkan password baru Anda.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }
         } catch (e: Exception) {
-            Log.e("RESET_PASSWORD", "Gagal memproses deep link recovery: ${e.message}")
+            Log.e("RESET_PASSWORD", "Gagal memproses deep link recovery: ${e.message}", e)
+            tampilkanError("Tautan reset password tidak valid atau sudah kedaluwarsa. Silakan kirim ulang link reset.")
         }
     }
 
@@ -116,72 +146,42 @@ class ResetPasswordActivity : AppCompatActivity() {
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {}
-            }
-        }
-    }
-
-    private fun setupOtpInputs() {
-        for (i in otpBoxes.indices) {
-            val box = otpBoxes[i]
-            box.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    val text = s?.toString().orEmpty()
-                    if (text.length > 1) {
-                        val digits = text.filter { it.isDigit() }
-                        if (digits.length >= 6) {
-                            for (idx in otpBoxes.indices) {
-                                otpBoxes[idx].setText(digits[idx].toString())
-                            }
-                            otpBoxes.last().setSelection(1)
-                        } else {
-                            box.setText(text.take(1))
-                            box.setSelection(1)
-                        }
-                    } else if (text.length == 1 && i < otpBoxes.lastIndex) {
-                        otpBoxes[i + 1].requestFocus()
-                    }
-                    perbaruiTeksTombol()
-                }
-            })
-
-            box.setOnKeyListener { _, keyCode, event ->
-                if (keyCode == KeyEvent.KEYCODE_DEL &&
-                    event.action == KeyEvent.ACTION_DOWN &&
-                    box.text.isNullOrEmpty() &&
-                    i > 0
-                ) {
-                    otpBoxes[i - 1].requestFocus()
-                    otpBoxes[i - 1].setText("")
-                    true
-                } else {
-                    false
+                } catch (_: Exception) {
                 }
             }
-        }
-    }
-
-    private fun ambilOtp(): String = otpBoxes.joinToString("") { it.text.toString().trim() }
-
-    private fun perbaruiTeksTombol() {
-        val otp = ambilOtp()
-        binding.btnSimpanPassword.text = if (hasRecoverySession || otp.length == 6) {
-            "Simpan Password Baru"
-        } else if (!otpSent) {
-            "Kirim Kode Verifikasi"
-        } else {
-            "Kirim Ulang / Simpan Password"
         }
     }
 
     private fun prosesResetPassword() {
-        val inputEmailAtauUsername = binding.etResetEmail.text.toString().trim()
-        val otp = ambilOtp()
-        val passwordBaru = binding.etPasswordBaru.text.toString().trim()
-        val konfirmasiPassword = binding.etKonfirmasiPassword.text.toString().trim()
+        val isPasswordVisible = passwordBaruContainer?.visibility == View.VISIBLE
 
+        if (isRecoveryMode || isPasswordVisible) {
+            val passwordBaru = binding.etPasswordBaru.text.toString().trim()
+            val konfirmasiPassword = binding.etKonfirmasiPassword.text.toString().trim()
+
+            if (passwordBaru.isEmpty() || konfirmasiPassword.isEmpty()) {
+                Toast.makeText(this, "Password baru dan konfirmasi password wajib diisi.", Toast.LENGTH_SHORT).show()
+                binding.etPasswordBaru.requestFocus()
+                return
+            }
+            if (passwordBaru.length < 6) {
+                binding.etPasswordBaru.error = "Minimal 6 karakter"
+                binding.etPasswordBaru.requestFocus()
+                Toast.makeText(this, "Password baru minimal 6 karakter.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (passwordBaru != konfirmasiPassword) {
+                binding.etKonfirmasiPassword.error = "Tidak cocok"
+                binding.etKonfirmasiPassword.requestFocus()
+                Toast.makeText(this, "Konfirmasi password tidak cocok.", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            simpanPasswordBaruKeSupabase(passwordBaru)
+            return
+        }
+
+        val inputEmailAtauUsername = binding.etResetEmail.text.toString().trim()
         if (inputEmailAtauUsername.isEmpty()) {
             binding.etResetEmail.error = "Email wajib diisi"
             binding.etResetEmail.requestFocus()
@@ -189,37 +189,7 @@ class ResetPasswordActivity : AppCompatActivity() {
             return
         }
 
-        // Langkah 1: Jika belum ada sesi recovery dan kode OTP belum lengkap 6 digit -> kirim email reset / OTP
-        if (!hasRecoverySession && otp.length < 6) {
-            if (otp.isNotEmpty() && otp.length < 6) {
-                Toast.makeText(this, "Kode OTP harus 6 digit lengkap.", Toast.LENGTH_SHORT).show()
-                otpBoxes[otp.length.coerceAtMost(5)].requestFocus()
-                return
-            }
-            kirimEmailResetPassword(inputEmailAtauUsername)
-            return
-        }
-
-        // Langkah 2: Verifikasi OTP (jika belum pakai deep link) + update password baru ke Supabase Auth
-        if (passwordBaru.isEmpty() || konfirmasiPassword.isEmpty()) {
-            Toast.makeText(this, "Password baru dan konfirmasi password wajib diisi.", Toast.LENGTH_SHORT).show()
-            binding.etPasswordBaru.requestFocus()
-            return
-        }
-        if (passwordBaru.length < 6) {
-            binding.etPasswordBaru.error = "Minimal 6 karakter"
-            binding.etPasswordBaru.requestFocus()
-            Toast.makeText(this, "Password baru minimal 6 karakter.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (passwordBaru != konfirmasiPassword) {
-            binding.etKonfirmasiPassword.error = "Tidak cocok"
-            binding.etKonfirmasiPassword.requestFocus()
-            Toast.makeText(this, "Konfirmasi password tidak cocok.", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        simpanPasswordBaruKeSupabase(inputEmailAtauUsername, otp, passwordBaru)
+        kirimEmailResetPassword(inputEmailAtauUsername)
     }
 
     private suspend fun selesaikanEmailDariInput(input: String): String? {
@@ -243,7 +213,7 @@ class ResetPasswordActivity : AppCompatActivity() {
 
     private fun kirimEmailResetPassword(inputEmailAtauUsername: String) {
         binding.btnSimpanPassword.isEnabled = false
-        binding.btnSimpanPassword.text = "Mengirim kode..."
+        binding.btnSimpanPassword.text = "Mengirim link..."
 
         lifecycleScope.launch {
             try {
@@ -266,21 +236,19 @@ class ResetPasswordActivity : AppCompatActivity() {
                     email = targetEmail,
                     redirectUrl = "bakerys://reset-password"
                 )
-                otpSent = true
-                otpBoxes.first().requestFocus()
                 Toast.makeText(
                     this@ResetPasswordActivity,
-                    "Permintaan reset dikirim ke $targetEmail. Cek inbox/spam untuk 6 digit kode OTP atau link pemulihan.",
+                    "Link reset password telah dikirim ke $targetEmail. Cek kotak masuk atau folder Spam.",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("RESET_PASSWORD", "Gagal kirim email reset: ${e.message}", e)
-                tampilkanError(terjemahkanErrorAuth(e, "Gagal mengirim kode verifikasi"))
+                tampilkanError(terjemahkanErrorAuth(e, "Gagal mengirim link reset password"))
             } finally {
                 binding.btnSimpanPassword.isEnabled = true
-                perbaruiTeksTombol()
+                terapkanModeTampilan(recovery = isRecoveryMode)
             }
         }
     }
@@ -291,55 +259,28 @@ class ResetPasswordActivity : AppCompatActivity() {
         return "auth_" + digest.joinToString("") { "%02x".format(it) }.take(48)
     }
 
-    private fun simpanPasswordBaruKeSupabase(
-        inputEmailAtauUsername: String,
-        otp: String,
-        passwordBaru: String
-    ) {
+    private fun simpanPasswordBaruKeSupabase(passwordBaru: String) {
         binding.btnSimpanPassword.isEnabled = false
         binding.btnSimpanPassword.text = "Menyimpan password..."
 
         lifecycleScope.launch {
             try {
-                if (!hasRecoverySession) {
-                    val targetEmail = selesaikanEmailDariInput(inputEmailAtauUsername)
-                        ?: run {
-                            tampilkanError("Format email tidak valid atau username tidak ditemukan.")
-                            return@launch
-                        }
-                    SupabaseClient.instance.auth.verifyEmailOtp(
-                        type = OtpType.Email.RECOVERY,
-                        email = targetEmail,
-                        token = otp
-                    )
-                    hasRecoverySession = true
-                }
-
                 SupabaseClient.instance.auth.updateUser {
                     password = passwordBaru
                 }
 
-                // Ambil userId & email sebelum signOut agar baris di public.users ikut ter-update
                 val currentUser = try {
                     SupabaseClient.instance.auth.currentUserOrNull()
                 } catch (_: Exception) {
                     null
                 }
-                val userId = currentUser?.id
-                val userEmail = currentUser?.email
+                val userEmail = currentUser?.email?.takeIf { it.isNotBlank() }
+                    ?: binding.etResetEmail.text.toString().trim().takeIf { it.contains("@") }
+                val userId = currentUser?.id?.takeIf { it.isNotBlank() }
 
                 val hashedPassword = hashPasswordDb(passwordBaru)
                 try {
-                    if (!userId.isNullOrBlank()) {
-                        SupabaseClient.instance.from("users").update(
-                            buildJsonObject {
-                                put("password", hashedPassword)
-                            }
-                        ) {
-                            filter { eq("id", userId) }
-                        }
-                        Log.d("RESET_PASSWORD", "Berhasil update password di tabel public.users untuk id=$userId")
-                    } else if (!userEmail.isNullOrBlank()) {
+                    if (!userEmail.isNullOrBlank()) {
                         SupabaseClient.instance.from("users").update(
                             buildJsonObject {
                                 put("password", hashedPassword)
@@ -347,7 +288,14 @@ class ResetPasswordActivity : AppCompatActivity() {
                         ) {
                             filter { eq("email", userEmail) }
                         }
-                        Log.d("RESET_PASSWORD", "Berhasil update password di tabel public.users untuk email=$userEmail")
+                    } else if (!userId.isNullOrBlank()) {
+                        SupabaseClient.instance.from("users").update(
+                            buildJsonObject {
+                                put("password", hashedPassword)
+                            }
+                        ) {
+                            filter { eq("id", userId) }
+                        }
                     }
                 } catch (eDb: CancellationException) {
                     throw eDb
@@ -355,21 +303,32 @@ class ResetPasswordActivity : AppCompatActivity() {
                     Log.w("RESET_PASSWORD", "Gagal update kolom password di public.users: ${eDb.message}")
                 }
 
-                // Keluar dari sesi recovery & bersihkan cache sesi lokal agar login ulang pakai password baru
                 try {
                     SupabaseClient.instance.auth.signOut()
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
                 BakeryStorageManager.bersihkanCacheSesiLokal(this@ResetPasswordActivity)
 
-                tampilkanPopupSukses()
+                Toast.makeText(
+                    this@ResetPasswordActivity,
+                    "Password berhasil diubah! Silakan login kembali.",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                val loginIntent = Intent(this@ResetPasswordActivity, LoginActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                startActivity(loginIntent)
+                overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
+                finish()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("RESET_PASSWORD", "Gagal verifikasi OTP / ubah password: ${e.message}", e)
+                Log.e("RESET_PASSWORD", "Gagal ubah password: ${e.message}", e)
                 tampilkanError(terjemahkanErrorAuth(e, "Gagal mengubah password"))
             } finally {
                 binding.btnSimpanPassword.isEnabled = true
-                perbaruiTeksTombol()
+                terapkanModeTampilan(recovery = isRecoveryMode)
             }
         }
     }
@@ -377,16 +336,17 @@ class ResetPasswordActivity : AppCompatActivity() {
     private fun terjemahkanErrorAuth(e: Exception, prefix: String): String {
         val msg = e.message?.lowercase().orEmpty()
         return when {
-            msg.contains("otp") && (msg.contains("expired") || msg.contains("invalid") || msg.contains("token")) ->
-                "Kode OTP salah atau sudah kedaluwarsa. Silakan kirim ulang kode verifikasi."
-            msg.contains("rate limit") || msg.contains("429") || msg.contains("security purposes") ->
+            msg.contains("rate limit") || msg.contains("429") || msg.contains("security purposes") ||
+                msg.contains("over_email_send_rate_limit") || msg.contains("too many requests") ->
                 "Terlalu sering meminta reset password. Tunggu sekitar 60 detik lalu coba lagi."
             msg.contains("same_password") || msg.contains("different from the old") ->
                 "Password baru tidak boleh sama dengan password lama Anda."
             msg.contains("weak") || msg.contains("at least 6") ->
                 "Password terlalu lemah (minimal 6 karakter)."
-            msg.contains("user not found") || msg.contains("invalid login") ->
+            msg.contains("user not found") || msg.contains("invalid login") || msg.contains("email not found") ->
                 "Akun dengan email tersebut tidak ditemukan."
+            msg.contains("session") && (msg.contains("missing") || msg.contains("not found") || msg.contains("expired")) ->
+                "Sesi reset password tidak ditemukan atau sudah kedaluwarsa. Buka kembali link terbaru dari email Anda."
             msg.contains("network") || msg.contains("timeout") || msg.contains("unable to resolve host") ->
                 "Koneksi internet bermasalah atau timeout. Periksa jaringan Anda."
             else -> "$prefix: ${e.message ?: "Terjadi kesalahan pada server"}"
@@ -402,27 +362,6 @@ class ResetPasswordActivity : AppCompatActivity() {
                 .setPositiveButton("OK", null)
                 .show()
         }
-    }
-
-    private fun tampilkanPopupSukses() {
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.setContentView(R.layout.dialog_succes_password)
-        dialog.setCancelable(false)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-
-        val btnKembali = dialog.findViewById<Button>(R.id.btnKembaliKeLogin)
-        btnKembali.setOnClickListener {
-            dialog.dismiss()
-            val intent = Intent(this, LoginActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            startActivity(intent)
-            overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
-            finish()
-        }
-
-        dialog.show()
     }
 
     @Deprecated("Deprecated in Java")

@@ -1,6 +1,8 @@
 package com.example.bakerys
 
+import android.content.Context
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -15,9 +17,12 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.query.Columns
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 class KomentarBottomSheet(
     private val commentsList: MutableList<CommentItem>,
@@ -47,21 +52,77 @@ class KomentarBottomSheet(
         val etComment = view.findViewById<EditText>(R.id.etAddComment)
         val btnSend = view.findViewById<ImageView>(R.id.btnSendComment)
         val rvComments = view.findViewById<RecyclerView>(R.id.rvComments)
+        val ivMyCommentAvatar = view.findViewById<ImageView>(R.id.ivMyCommentAvatar)
+
+        val prefs = context?.getSharedPreferences("BakerysPrefs", Context.MODE_PRIVATE)
+        var currentUsername = prefs?.getString("profile_name", null)?.takeIf { it.isNotBlank() }
+            ?: try { SupabaseClient.instance.auth.currentUserOrNull()?.email?.substringBefore("@") } catch (_: Exception) { null }
+            ?: "Baker"
+        var currentAvatarUrl = prefs?.getString("profile_image_uri", null)?.takeIf { it.isNotBlank() && it != "null" }
+
+        fun tampilkanAvatarSaya(url: String?) {
+            val source = url?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+            if (ivMyCommentAvatar != null && source != null) {
+                ivMyCommentAvatar.visibility = View.VISIBLE
+                ivMyCommentAvatar.scaleType = ImageView.ScaleType.CENTER_CROP
+                ivMyCommentAvatar.imageTintList = null
+                val localUri = try { Uri.parse(source) } catch (_: Exception) { null }
+                ImageLoaderHelper.loadImage(
+                    imageView = ivMyCommentAvatar,
+                    source = source,
+                    fallbackResId = R.drawable.bakery_mark,
+                    localUri = localUri
+                )
+            } else {
+                ivMyCommentAvatar?.visibility = View.GONE
+            }
+        }
+        tampilkanAvatarSaya(currentAvatarUrl)
 
         adapter = KomentarAdapter(commentsList)
         rvComments?.layoutManager = LinearLayoutManager(context)
         rvComments?.adapter = adapter
 
-        // Muat komentar dari Supabase saat bottom sheet dibuka
+        // Muat komentar dari Supabase & sinkronkan profil user aktif jika belum ada di cache lokal
         lifecycleScope.launch {
             try {
-                val listDariDb = BakeryStorageManager.muatKomentarDariSupabase(resepId)
+                if (currentAvatarUrl == null || currentUsername == "Baker") {
+                    val uid = BakeryStorageManager.dapatkanUserId(context)
+                    val userRow = try {
+                        SupabaseClient.instance.from("users")
+                            .select(Columns.list("username", "nama_lengkap", "foto_profil")) {
+                                filter { eq("id", uid) }
+                                limit(1)
+                            }.decodeList<JsonObject>().firstOrNull()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) { null }
+
+                    val dbUser = userRow?.get("username")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: userRow?.get("nama_lengkap")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    val dbFoto = userRow?.get("foto_profil")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+                    val editor = prefs?.edit()
+                    if (dbUser != null) {
+                        currentUsername = dbUser
+                        editor?.putString("profile_name", dbUser)
+                    }
+                    if (dbFoto != null) {
+                        currentAvatarUrl = dbFoto
+                        editor?.putString("profile_image_uri", dbFoto)
+                        tampilkanAvatarSaya(dbFoto)
+                    }
+                    editor?.apply()
+                }
+
+                val listDariDb = BakeryStorageManager.muatKomentarDariSupabase(resepId, context)
                 commentsList.clear()
                 commentsList.addAll(listDariDb)
                 adapter.notifyDataSetChanged()
                 if (commentsList.isNotEmpty()) {
                     rvComments?.smoothScrollToPosition(commentsList.size - 1)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("KOMENTAR_SHEET", "Gagal muat komentar: ${e.message}")
             }
@@ -124,13 +185,9 @@ class KomentarBottomSheet(
                 return
             }
 
-            // Tambahkan langsung ke tampilan (optimistic UI) dengan nama pengguna yang ramah (bukan UUID mentah)
+            // Tambahkan langsung ke tampilan (optimistic UI) dengan username & avatar asli akun aktif
             val avatarColor = avatarColors[adapter.itemCount % avatarColors.size]
-            val currentUsername = context?.getSharedPreferences("BakerysPrefs", android.content.Context.MODE_PRIVATE)
-                ?.getString("profile_name", null)
-                ?: try { SupabaseClient.instance.auth.currentUserOrNull()?.email?.substringBefore("@") } catch (e: Exception) { null }
-                ?: "Baker"
-            val newComment = CommentItem(currentUsername, text, avatarColor)
+            val newComment = CommentItem(currentUsername, text, avatarColor, currentAvatarUrl)
             adapter.addComment(newComment)
 
             etComment?.text?.clear()
@@ -144,17 +201,21 @@ class KomentarBottomSheet(
                 context = requireContext()
             ) { berhasil, errorMsg ->
                 activity?.runOnUiThread {
+                    if (!isAdded) return@runOnUiThread
                     if (berhasil) {
                         Toast.makeText(requireContext(), "Komentar berhasil dikirim!", Toast.LENGTH_SHORT).show()
                         lifecycleScope.launch {
-                            val validId = BakeryStorageManager.dapatkanResepIdValid(targetResepId)
-                            val updated = BakeryStorageManager.muatKomentarDariSupabase(validId)
-                            if (updated.isNotEmpty()) {
-                                commentsList.clear()
-                                commentsList.addAll(updated)
-                                adapter.notifyDataSetChanged()
-                                rvComments?.smoothScrollToPosition(commentsList.size - 1)
-                            }
+                            try {
+                                val updated = BakeryStorageManager.muatKomentarDariSupabase(resepId, context)
+                                if (updated.isNotEmpty()) {
+                                    commentsList.clear()
+                                    commentsList.addAll(updated)
+                                    adapter.notifyDataSetChanged()
+                                    rvComments?.smoothScrollToPosition(commentsList.size - 1)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) { }
                         }
                     } else {
                         val pesan = errorMsg ?: "Kesalahan koneksi database"
