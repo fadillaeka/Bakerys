@@ -71,7 +71,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Pastikan insets diterapkan ulang setelah bottomNav selesai diukur tingginya
+        // Pastikan insets diterapkan lagi setelah bottomNav selesai diukur tingginya
         bottomNav.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if ((bottom - top) != (oldBottom - oldTop)) {
                 ViewCompat.requestApplyInsets(fragmentContainer)
