@@ -139,7 +139,7 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
-        // KETIKA TAB PROFIL SUDAH AKTIF LALU DIKLIK KEMBALI DI NAVBAR (Misal saat buka Draft, Disukai, atau Edit Profile)
+        // KETIKA TAB PROFIL SUDAH AKTIF LALU DIKLIK KEMBALI DI NAVBAR (Misal saat buka DRAFT, DISUKAI, atau EDIT PROFILE)
         bottomNav.setOnItemReselectedListener { item ->
             if (item.itemId == R.id.nav_profil) {
                 val currentFragment = supportFragmentManager.findFragmentById(R.id.fragment_container)
