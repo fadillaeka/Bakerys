@@ -86,7 +86,7 @@ class DetailResepActivity : AppCompatActivity() {
             jalankanPunchZoomFoto()
         }
 
-        // Kosongkan bahan & langkah awal agar tidak pernah membocorkan data dummy Cheesecake
+        // Kosongkan bahan & langkah awal agar tidak pernah membocorkan data dummy
         setupEmptyIngredientsView()
         tampilkanDaftarLangkah(emptyList())
 
